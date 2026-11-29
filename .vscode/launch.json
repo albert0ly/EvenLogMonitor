@@ -22,6 +22,14 @@
   ],
   "compounds": [
     {
+      "name": "Run EventLogMonitor and WebhookReceiver",
+      "configurations": [
+        "Run EventLogMonitor (service)",
+        "Run EventLogMonitor.WebhookReceiver"
+      ],
+      "stopAll": true
+    },
+    {
       "name": "Run all 3 projects",
       "configurations": [
         "Run EventLogMonitor.Configurator",
