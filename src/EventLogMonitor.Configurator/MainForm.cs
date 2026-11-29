@@ -13,7 +13,19 @@ namespace EventLogMonitor.Configurator;
 public sealed class MainForm : Form
 {
     private readonly TextBox _configPath = new() { Dock = DockStyle.Fill };
-    private readonly ListView _rulesList = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true, MultiSelect = false, HideSelection = false };
+    private readonly DataGridView _rulesList = new()
+    {
+        Dock = DockStyle.Fill,
+        ReadOnly = true,
+        AllowUserToAddRows = false,
+        AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false,
+        AllowUserToResizeColumns = false,
+        RowHeadersVisible = false,
+        MultiSelect = false,
+        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        ScrollBars = ScrollBars.Vertical
+    };
     private readonly TextBox _ruleName = new() { Dock = DockStyle.Fill };
     private readonly CheckBox _enabled = new() { Text = "Enabled", Checked = true, AutoSize = true };
     private readonly ComboBox _logName = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -23,8 +35,8 @@ public sealed class MainForm : Form
     private readonly CheckedListBox _appPools = CreateCheckedList();
     private readonly TextBox _extraIds = new() { Dock = DockStyle.Fill, PlaceholderText = "e.g. 1000, 1026, 1309" };
     private readonly TextBox _messageContains = new() { Dock = DockStyle.Fill, PlaceholderText = "Optional phrase in the event message" };
-    private readonly TextBox _manualPool = new() { Width = 160, PlaceholderText = "Pool name" };
-    private readonly TextBox _manualProvider = new() { Width = 190, PlaceholderText = "Provider / source name" };
+    private readonly TextBox _manualPool = new() { Dock = DockStyle.Fill, PlaceholderText = "Pool name" };
+    private readonly TextBox _manualProvider = new() { Dock = DockStyle.Fill, PlaceholderText = "Provider / source name" };
     private readonly NumericUpDown _cooldown = new() { Minimum = 0, Maximum = 86400, Value = 60, Width = 110 };
     private readonly CheckBox _notifyEmail = new() { Text = "Email", Checked = true, AutoSize = true };
     private readonly CheckBox _notifySms = new() { Text = "SMS", AutoSize = true };
@@ -54,11 +66,13 @@ public sealed class MainForm : Form
     private string? _loadedConfigPath;
 
     private readonly List<EventRule> _rules = [];
+    private readonly EventRule[] _defaultRules = RuleTemplates.Defaults();
     private List<SampleEvent> _sampleEvents = [];
     private int _selectedRuleIndex = -1;
     private string? _initialConfigPath;
     private bool _loadingEditor;
     private bool _configurationDirty;
+    private bool _refreshingRules;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
@@ -73,7 +87,7 @@ public sealed class MainForm : Form
 
         BuildLayout();
         FormClosing += ConfirmUnsavedChanges;
-        _rulesList.SelectedIndexChanged += (_, _) => SelectRule(SelectedRuleIndex);
+        _rulesList.SelectionChanged += (_, _) => { if (!_refreshingRules) SelectRule(SelectedRuleIndex); };
         _logName.SelectedIndexChanged += (_, _) => ClearEventChoices();
         _loadEvents.Click += (_, _) => LoadRecentEvents();
         _previewMatches.Click += (_, _) => PreviewCurrentRule();
@@ -89,7 +103,7 @@ public sealed class MainForm : Form
         _notifyEmail.CheckedChanged += (_, _) => UpdateSaveRuleState();
         _notifySms.CheckedChanged += (_, _) => UpdateSaveRuleState();
         foreach (var list in new[] { _providers, _eventIds, _levels, _appPools })
-            list.ItemCheck += (_, _) => BeginInvoke((Action)UpdateSaveRuleState);
+            list.ItemCheck += (_, _) => { if (!_loadingEditor) BeginInvoke((Action)UpdateSaveRuleState); };
         _configPath.TextChanged += (_, _) => UpdateTestEventState();
         InitializeLevelIcons();
         LoadLogNames();
@@ -138,7 +152,7 @@ public sealed class MainForm : Form
         pathBar.Controls.Add(reload, 3, 0);
         root.Controls.Add(pathBar, 0, 0);
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 320, FixedPanel = FixedPanel.Panel1, Panel1MinSize = 280 };
+        var split = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1050, 800), Panel1MinSize = 280, Panel2MinSize = 480, SplitterDistance = 550 };
         root.Controls.Add(split, 0, 1);
 
         var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(0, 4, 8, 0) };
@@ -146,19 +160,20 @@ public sealed class MainForm : Form
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.Absolute, 144));
         left.Controls.Add(new Label { Text = "Notification rules", Font = new Font(Font, FontStyle.Bold), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
-        _rulesList.Columns.Add("#", 38);
-        _rulesList.Columns.Add("Rule", 145);
-        _rulesList.Columns.Add("Log", 85);
-        _rulesList.Columns.Add("On", 40);
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "#", Width = 38, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "", Width = 25, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Rule", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, MinimumWidth = 40, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Log", Width = 100, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "On", Width = 40, SortMode = DataGridViewColumnSortMode.NotSortable });
         left.Controls.Add(_rulesList, 0, 1);
         var leftButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         var newRule = new Button { Text = "+ New rule", Width = 220 };
         newRule.Click += (_, _) => NewRule();
         var deleteRule = new Button { Text = "Delete selected", Width = 220, Enabled = false };
-        _rulesList.SelectedIndexChanged += (_, _) => deleteRule.Enabled = SelectedRuleIndex >= 0;
+        _rulesList.SelectionChanged += (_, _) => deleteRule.Enabled = SelectedRuleIndex >= 0;
         deleteRule.Click += (_, _) => DeleteSelectedRule();
-        var addIisRules = new Button { Text = "Add IIS/.NET templates", Width = 220 };
-        addIisRules.Click += (_, _) => AddIisTemplates();
+        var addIisRules = new Button { Text = "Restore IIS/.NET templates", Width = 220 };
+        addIisRules.Click += (_, _) => RestoreIisTemplates();
         leftButtons.Controls.Add(newRule);
         leftButtons.Controls.Add(deleteRule);
         leftButtons.Controls.Add(addIisRules);
@@ -167,8 +182,6 @@ public sealed class MainForm : Form
         split.Panel1.Controls.Add(left);
 
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8, 4, 0, 0) };
-        split.SplitterMoved += (_, _) => ResizeRuleColumns();
-        _rulesList.Resize += (_, _) => ResizeRuleColumns();
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 57));
@@ -199,7 +212,7 @@ public sealed class MainForm : Form
         _aiSettingsButton.AutoSize = true;
         aiPanel.Controls.Add(_draftButton);
         aiPanel.Controls.Add(_aiSettingsButton);
-        aiPanel.Controls.Add(new Label { Text = "Draft or edit rules in chat; apply changes, then save configuration.", AutoSize = true, Margin = new Padding(12, 8, 0, 0), ForeColor = Color.DimGray });
+        aiPanel.Controls.Add(new Label { Text = "Apply changes, then save configuration.", AutoSize = true, Margin = new Padding(12, 8, 0, 0), ForeColor = Color.DimGray });
         right.Controls.Add(aiPanel, 0, 0);
         right.Controls.Add(header, 0, 1);
 
@@ -212,36 +225,41 @@ public sealed class MainForm : Form
         providerPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         providerPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         providerPanel.Controls.Add(_providers, 0, 0);
-        var addProvider = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        addProvider.Controls.Add(_manualProvider);
-        var addProviderButton = new Button { Text = "Add", Width = 58, Height = 25 };
+        var addProvider = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        addProvider.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        addProvider.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        addProvider.Controls.Add(_manualProvider, 0, 0);
+        var addProviderButton = new Button { Text = "Add", Dock = DockStyle.Fill };
         addProviderButton.Click += (_, _) => AddManualProvider();
-        addProvider.Controls.Add(addProviderButton);
+        addProvider.Controls.Add(addProviderButton, 1, 0);
         providerPanel.Controls.Add(addProvider, 0, 1);
-        filters.Controls.Add(MakeGroup("Event sources / providers (nothing checked = any)", providerPanel), 0, 0);
+        filters.Controls.Add(MakeGroup("Event sources (none = any)", providerPanel), 0, 0);
 
         var eventIdPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         eventIdPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         eventIdPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         eventIdPanel.Controls.Add(_eventIds, 0, 0);
         eventIdPanel.Controls.Add(_extraIds, 0, 1);
-        filters.Controls.Add(MakeGroup("Event IDs (nothing checked = any)", eventIdPanel), 1, 0);
-        filters.Controls.Add(MakeGroup("Event levels (nothing checked = any)", _levels), 0, 1);
+        filters.Controls.Add(MakeGroup("Event IDs (none = any)", eventIdPanel), 1, 0);
+        filters.Controls.Add(MakeGroup("Event levels (none = any)", _levels), 0, 1);
 
         var poolPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
         poolPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         poolPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         poolPanel.Controls.Add(_appPools, 0, 0);
-        var addPool = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        addPool.Controls.Add(_manualPool);
-        var addPoolButton = new Button { Text = "Add", Width = 58, Height = 25 };
+        var addPool = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+        addPool.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        addPool.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+        addPool.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+        addPool.Controls.Add(_manualPool, 0, 0);
+        var addPoolButton = new Button { Text = "Add", Dock = DockStyle.Fill };
         addPoolButton.Click += (_, _) => AddManualPool();
-        addPool.Controls.Add(addPoolButton);
-        var refreshPools = new Button { Text = "Refresh", Width = 68, Height = 25 };
+        addPool.Controls.Add(addPoolButton, 1, 0);
+        var refreshPools = new Button { Text = "Refresh", Dock = DockStyle.Fill };
         refreshPools.Click += (_, _) => LoadIisPools();
-        addPool.Controls.Add(refreshPools);
+        addPool.Controls.Add(refreshPools, 2, 0);
         poolPanel.Controls.Add(addPool, 0, 1);
-        filters.Controls.Add(MakeGroup("IIS application pools (nothing checked = any)", poolPanel), 1, 1);
+        filters.Controls.Add(MakeGroup("IIS pools (none = any)", poolPanel), 1, 1);
         right.Controls.Add(filters, 0, 2);
 
         var messageAndOptions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Padding = new Padding(0, 2, 0, 2) };
@@ -370,35 +388,32 @@ public sealed class MainForm : Form
         }
     }
 
-    private void ResizeRuleColumns()
-    {
-        if (_rulesList.Columns.Count == 4)
-            _rulesList.Columns[1].Width = Math.Max(90, _rulesList.ClientSize.Width - 38 - 85 - 40 - 4);
-    }
-
-    private int SelectedRuleIndex => _rulesList.SelectedItems.Count == 0 ? -1 : _rulesList.SelectedItems[0].Index;
+    private int SelectedRuleIndex => _rulesList.SelectedRows.Count == 0 ? -1 : _rulesList.SelectedRows[0].Index;
 
     private void RefreshRuleList(int selectedIndex)
     {
-        _rulesList.BeginUpdate();
-        _rulesList.Items.Clear();
-        for (var i = 0; i < _rules.Count; i++)
+        _refreshingRules = true;
+        try
         {
-            var rule = _rules[i];
-            var row = new ListViewItem((i + 1).ToString());
-            row.SubItems.Add(rule.Name);
-            row.SubItems.Add(rule.LogName);
-            row.SubItems.Add(rule.Enabled ? "Yes" : "No");
-            row.ToolTipText = rule.Name;
-            _rulesList.Items.Add(row);
+            _rulesList.Rows.Clear();
+            for (var i = 0; i < _rules.Count; i++)
+            {
+                var rule = _rules[i];
+                var index = _rulesList.Rows.Add((i + 1).ToString(),
+                    _defaultRules.Any(template => RuleTemplates.Matches(rule, template)) ? "*" : "",
+                    rule.Name, rule.LogName, rule.Enabled ? "Yes" : "No");
+                _rulesList.Rows[index].Cells[2].ToolTipText = rule.Name;
+                _rulesList.Rows[index].Cells[3].ToolTipText = rule.LogName;
+            }
+            _rulesList.ClearSelection();
+            if (selectedIndex >= 0 && selectedIndex < _rulesList.Rows.Count)
+            {
+                _rulesList.CurrentCell = _rulesList.Rows[selectedIndex].Cells[2];
+                _rulesList.Rows[selectedIndex].Selected = true;
+            }
         }
-        _rulesList.EndUpdate();
-        if (selectedIndex >= 0 && selectedIndex < _rulesList.Items.Count)
-        {
-            _rulesList.Items[selectedIndex].Selected = true;
-            _rulesList.Items[selectedIndex].Focused = true;
-            _rulesList.Items[selectedIndex].EnsureVisible();
-        }
+        finally { _refreshingRules = false; }
+        if (selectedIndex >= 0 && selectedIndex < _rules.Count) SelectRule(selectedIndex);
     }
 
     private void SelectRule(int index)
@@ -469,7 +484,7 @@ public sealed class MainForm : Form
     private void NewRule()
     {
         _selectedRuleIndex = -1;
-        foreach (ListViewItem item in _rulesList.SelectedItems.Cast<ListViewItem>().ToArray()) item.Selected = false;
+        _rulesList.ClearSelection();
         _loadingEditor = true;
         try
         {
@@ -495,55 +510,37 @@ public sealed class MainForm : Form
             for (var i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, false);
     }
 
-    private void AddIisTemplates()
+    private void RestoreIisTemplates()
     {
-        var templates = new[]
+        var editorChanged = _selectedRuleIndex < 0 || _selectedRuleIndex >= _rules.Count;
+        if (!editorChanged)
         {
-            new EventRule
+            try { editorChanged = !EditorMatchesRule(ReadEditor(), _rules[_selectedRuleIndex]); }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or OverflowException)
             {
-                Name = "IIS – WAS application pool failures", Enabled = true, LogName = "System",
-                EventIds = [5002, 5011, 5059], Levels = ["Error", "Warning"],
-                CooldownSeconds = 60, NotifyEmail = true, NotifySms = false
-            },
-            new EventRule
-            {
-                Name = "ASP.NET application errors", Enabled = true, LogName = "Application",
-                EventIds = [1309], Levels = ["Error", "Warning"],
-                CooldownSeconds = 60, NotifyEmail = true, NotifySms = false
-            },
-            new EventRule
-            {
-                Name = ".NET Runtime unhandled exceptions", Enabled = true, LogName = "Application",
-                EventIds = [1026], Providers = [".NET Runtime"], Levels = ["Error"],
-                CooldownSeconds = 60, NotifyEmail = true, NotifySms = false
-            },
-            new EventRule
-            {
-                Name = "IIS worker process crashes (w3wp.exe)", Enabled = true, LogName = "Application",
-                EventIds = [1000, 1001], MessageContains = "w3wp.exe",
-                CooldownSeconds = 60, NotifyEmail = true, NotifySms = false
-            },
-            new EventRule
-            {
-                Name = "ASP.NET Core Module errors", Enabled = true, LogName = "Application",
-                Providers = ["IIS AspNetCore Module", "IIS AspNetCore Module V2", "IIS Express AspNetCore Module"],
-                Levels = ["Error", "Warning"], CooldownSeconds = 60, NotifyEmail = true, NotifySms = false
+                editorChanged = true;
             }
-        };
-
-        var added = 0;
-        foreach (var template in templates)
-        {
-            if (_rules.Any(x => string.Equals(x.Name, template.Name, StringComparison.OrdinalIgnoreCase))) continue;
-            _rules.Add(template);
-            added++;
         }
-        RefreshRuleList(added > 0 ? _rules.Count - 1 : _selectedRuleIndex);
-        if (added > 0 && SelectedRuleIndex != _rules.Count - added) SelectRule(_rules.Count - added);
-        if (added > 0) _configurationDirty = true;
+        if (editorChanged && MessageBox.Show(this,
+            "The current rule has unsaved editor changes. Discard them and restore templates? " +
+            "Choose No to return and save the rule first.",
+            "Restore templates", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        var templates = RuleTemplates.IisTemplates();
+        var modified = RuleTemplates.ModifiedIisRules(_rules, templates);
+        if (modified.Count > 0 && MessageBox.Show(this,
+            "Modified rules with template names will be preserved under numbered names (for example, Name01), " +
+            "and the original templates will be restored. Continue?",
+            "Restore templates", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        var restored = RuleTemplates.RestoreIisRules(_rules, templates, modified);
+        if (restored > 0 || modified.Count > 0) _configurationDirty = true;
+        RefreshRuleList(_selectedRuleIndex >= 0 ? _selectedRuleIndex : (restored > 0 ? _rules.Count - restored : 0));
         UpdateSaveRuleState();
         UpdateSaveConfigurationState();
-        SetStatus($"Added {added} IIS/.NET starter rule(s). Review them and click Save configuration.");
+        SetStatus($"Restored {restored} IIS/.NET template(s); preserved {modified.Count} modified rule(s). Review and save the configuration.");
     }
 
     private void DeleteSelectedRule()

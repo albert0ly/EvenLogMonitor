@@ -86,6 +86,13 @@ Avoid storing real credentials in source control. You can override the password 
 
 Restart the service after changing machine environment variables.
 
+For local development, each project can use its own untracked
+`appsettings.Development.json` for sensitive settings. The monitor loads it
+when `DOTNET_ENVIRONMENT` is `Development`; the webhook receiver's development
+launch profile sets its environment to `Development`. These files are copied
+to build output but excluded from publish output. Use environment variables
+or a secure secret store for deployed services.
+
 ### SMS webhook
 
 SMS providers have different API URLs, authentication methods, and request bodies. This project therefore uses a generic HTTP webhook rather than claiming compatibility with every SMS provider.
@@ -192,7 +199,7 @@ scripts/
 
 ## AI rule drafting (added in 1.2)
 
-The Rule Builder has a **Describe the rule in plain English** box and a **Draft with AI** button. It uses a model served locally by Ollama; the monitoring service is not affected and does not use AI.
+The Rule Builder has an **Open AI chat** button. It uses a model served locally by Ollama; the monitoring service is not affected and does not use AI.
 
 ### Install and download the local model
 
@@ -212,7 +219,7 @@ Do this on the computer where you run **EventLogMonitor.Configurator.exe**:
    ```
 
 4. Open the Configurator, click **AI settings…**, leave the endpoint as `http://localhost:11434` and the model name as `qwen2.5:7b`, then click **Test connection**. It should report **Connected. The model is installed.**
-5. Use **Open AI chat** / **Draft with AI** in the Rule Builder. Review the proposed rule and click **Save configuration** to save it.
+5. Use **Open AI chat** in the Rule Builder. Review and apply the proposed rule, then click **Save configuration** to save it.
 
 The model download is several gigabytes. A 7B model needs roughly 5–6 GB of free RAM; the first response may take longer while Ollama loads it. For a smaller machine, download `qwen2.5:3b` with `ollama pull qwen2.5:3b`, then set that exact model name in **AI settings…** and test the connection. For any other model, download it with `ollama pull <model-name>` and use the same name in AI settings.
 
@@ -253,13 +260,17 @@ This allows many WAS events and events produced by an in-process `w3wp.exe` work
 
 ### IIS/.NET starter rules
 
-The configurator has an **Add IIS/.NET templates** button. It adds non-duplicate starter rules for:
+The configurator has a **Restore IIS/.NET templates** button. It restores missing starter rules for:
 
 - WAS application-pool failures in the System log (Event IDs 5002, 5011 and 5059).
 - ASP.NET application errors in the Application log (Event ID 1309).
 - .NET Runtime unhandled exceptions (Event ID 1026).
 - Application crashes mentioning `w3wp.exe` (Event IDs 1000 and 1001).
 - ASP.NET Core Module errors in the Application log, selected by provider name.
+
+If a rule with a template name has been modified, the button warns before preserving that rule under a numbered name (for example, `Name01`) and restoring the original template. If that name is already in use, the next available number is used. Save the current editor changes first, or confirm discarding them when prompted; click **Save configuration** to persist the restored rules. Rules renamed by the user are treated as separate rules.
+
+The unlabeled column in **Notification rules** shows `*` for rules that still match any of the original sample defaults, including the three non-IIS rules. Modified rules are not marked. Drag the divider to widen the table; hover over a rule or log name to see its full value if it is truncated.
 
 Treat these as starting points, not a universal IIS event catalogue. Event sources and available channels vary by Windows/IIS/.NET installation. Load recent events on each target server and adjust the templates to its actual provider names and events. Microsoft documents WAS Event ID 5011 and the Application Error / .NET Runtime crash patterns in its IIS troubleshooting guidance: [IIS application-pool process crash troubleshooting](https://learn.microsoft.com/troubleshoot/developer/webapps/iis/site-behavior-performance/process-termination-crash). Microsoft also documents the Application Event Log sources used by ASP.NET Core Module: [Troubleshoot ASP.NET Core on IIS](https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/iis/troubleshoot).
 

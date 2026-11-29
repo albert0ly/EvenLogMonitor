@@ -5,3 +5,4 @@ publish/
 .chat-history/
 *.user
 *.suo
+**/appsettings.Development.json
