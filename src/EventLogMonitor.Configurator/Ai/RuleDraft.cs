@@ -17,7 +17,7 @@ public sealed class RuleDraft
     [JsonPropertyName("applicationPools")] public List<string> ApplicationPools { get; set; } = [];
     [JsonPropertyName("messageContains")] public string MessageContains { get; set; } = "";
     [JsonPropertyName("notifyEmail")] public bool NotifyEmail { get; set; } = true;
-    [JsonPropertyName("notifySms")] public bool NotifySms { get; set; }
+    [JsonPropertyName("notifySms")] public bool NotifySms { get; set; } = true;
     [JsonPropertyName("cooldownSeconds")] public int CooldownSeconds { get; set; } = 60;
 
     // Used only when scenario is Custom.

@@ -39,7 +39,7 @@ public sealed class MainForm : Form
     private readonly TextBox _manualProvider = new() { Dock = DockStyle.Fill, PlaceholderText = "Provider / source name" };
     private readonly NumericUpDown _cooldown = new() { Minimum = 0, Maximum = 86400, Value = 60, Width = 110 };
     private readonly CheckBox _notifyEmail = new() { Text = "Email", Checked = true, AutoSize = true };
-    private readonly CheckBox _notifySms = new() { Text = "SMS", AutoSize = true };
+    private readonly CheckBox _notifySms = new() { Text = "SMS", Checked = true, AutoSize = true };
     private readonly ListView _preview = new()
     {
         Dock = DockStyle.Fill,
@@ -496,7 +496,7 @@ public sealed class MainForm : Form
             _messageContains.Clear();
             _cooldown.Value = 60;
             _notifyEmail.Checked = true;
-            _notifySms.Checked = false;
+            _notifySms.Checked = true;
         }
         finally { _loadingEditor = false; }
         UpdateSaveRuleState();

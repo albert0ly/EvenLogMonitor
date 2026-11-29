@@ -33,7 +33,7 @@ public sealed class EventRule
     public int CooldownSeconds { get; set; } = 0;
 
     public bool NotifyEmail { get; set; } = true;
-    public bool NotifySms { get; set; } = false;
+    public bool NotifySms { get; set; } = true;
 }
 
 public sealed class EmailNotificationOptions

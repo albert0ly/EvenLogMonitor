@@ -63,7 +63,7 @@ public static class PromptBuilder
         sb.AppendLine("- IIS Express has no full-IIS/WAS application-pool lifecycle to monitor. Interpret 'IIS reset', 'restart', 'start/end/reset' for IIS Express as application/process crash or restart-related monitoring, and explain that the monitor can detect crashes/errors but cannot itself reset or restart IIS Express.");
         sb.AppendLine("- A localhost endpoint such as https://localhost:7166/ identifies the app but is not an event-log channel, provider, or pool name. Preserve it as context; do not repeatedly ask which pool it uses.");
         sb.AppendLine("- levels: leave empty unless the user explicitly restricts severity (for example 'only errors').");
-        sb.AppendLine("- notifyEmail is true by default. notifySms is true only if the user mentions SMS or a text message. If the user asks only for SMS, set notifyEmail to false.");
+        sb.AppendLine("- notifyEmail and notifySms are true by default. If the user explicitly requests only one channel or asks to disable a channel, respect that request.");
         sb.AppendLine("- cooldownSeconds is 60 unless the user states another value.");
         sb.AppendLine("- messageContains: empty unless the user names a phrase.");
         sb.AppendLine("- If the request is ambiguous or cannot be expressed, return an empty rules array and ONE short question in clarification. Otherwise clarification is an empty string.");
@@ -83,8 +83,8 @@ public static class PromptBuilder
         sb.AppendLine("User: I have ASP.NET application 'Claims' in local IIS. I want to watch all critical errors and send notification when only IIS reset can help.");
         sb.AppendLine("""
         {"clarification":"","rules":[
-        {"name":"Claims - IIS pool failure","scenario":"IisPoolFailure","levels":[],"applicationPools":["Claims"],"messageContains":"","notifyEmail":true,"notifySms":false,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]},
-        {"name":"Claims - IIS worker unresponsive","scenario":"IisWorkerUnresponsive","levels":[],"applicationPools":["Claims"],"messageContains":"","notifyEmail":true,"notifySms":false,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]}]}
+        {"name":"Claims - IIS pool failure","scenario":"IisPoolFailure","levels":[],"applicationPools":["Claims"],"messageContains":"","notifyEmail":true,"notifySms":true,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]},
+        {"name":"Claims - IIS worker unresponsive","scenario":"IisWorkerUnresponsive","levels":[],"applicationPools":["Claims"],"messageContains":"","notifyEmail":true,"notifySms":true,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]}]}
         """);
         sb.AppendLine();
         sb.AppendLine("User: Text me when someone fails to log on to this server.");
@@ -96,7 +96,7 @@ public static class PromptBuilder
         sb.AppendLine("User: I have an ASP.NET Core .NET 10 app running in Visual Studio with IIS Express at https://localhost:7166/. Watch critical errors and tell me when IIS Express crashes or needs to be started again.");
         sb.AppendLine("""
         {"clarification":"","rules":[
-        {"name":"ASP.NET Core IIS Express - .NET errors","scenario":"AspNetCoreIisExpress","levels":["Critical","Error"],"applicationPools":[],"messageContains":"","notifyEmail":true,"notifySms":false,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]}]}
+        {"name":"ASP.NET Core IIS Express - .NET errors","scenario":"AspNetCoreIisExpress","levels":["Critical","Error"],"applicationPools":[],"messageContains":"","notifyEmail":true,"notifySms":true,"cooldownSeconds":60,"logName":"","providers":[],"eventIds":[]}]}
         """);
         sb.AppendLine();
         if (context is not null)

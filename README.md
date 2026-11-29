@@ -51,7 +51,7 @@ Example:
   "ApplicationPools": [],
   "CooldownSeconds": 300,
   "NotifyEmail": true,
-  "NotifySms": false
+  "NotifySms": true
 }
 ```
 
@@ -63,7 +63,7 @@ Example:
 - `MessageRegex`: optional advanced .NET regular expression matched against the rendered event message. Empty means any message.
 - `ApplicationPools`: optional IIS pool names. Empty means no pool filter. Pool attribution uses event XML fields, explicit message references, and event process ID matched to IIS worker processes where available; not every event can be attributed to a pool.
 - `CooldownSeconds`: suppresses further notifications for that rule after a successful notification. `0` disables cooldown.
-- `NotifyEmail` / `NotifySms`: select the channel(s) for that rule.
+- `NotifyEmail` / `NotifySms`: select the channel(s) for that rule. Both default to `true` when omitted; set either to `false` to disable it for that rule. Each channel must also be enabled in `Notifications`.
 
 The sample configuration includes IIS/.NET-focused rules. A generic non-IIS application-crash rule and the Security failed-logon rule are disabled by default. The ASP.NET Core Module rule is provider-based and may need adjusting to match the provider name on your server.
 
