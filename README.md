@@ -92,8 +92,8 @@ Restart the service after changing machine environment variables.
 
 For local development, each project can use its own untracked
 `appsettings.Development.json` for sensitive settings. The monitor loads it
-when `DOTNET_ENVIRONMENT` is `Development`; the webhook receiver's development
-launch profile sets its environment to `Development`. These files are copied
+when `DOTNET_ENVIRONMENT` is `Development`; the monitor and webhook receiver
+development launch profiles set their environments to `Development`. These files are copied
 to build output but excluded from publish output. Use environment variables
 or a secure secret store for deployed services.
 
