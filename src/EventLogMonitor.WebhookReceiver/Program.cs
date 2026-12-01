@@ -1,8 +1,30 @@
 using EventLogMonitor.WebhookReceiver;
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<SmsProviderOptions>(builder.Configuration.GetSection("SmsProvider"));
+builder.Services.Configure<GraphOptions>(builder.Configuration.GetSection("Graph"));
+builder.Services.AddSingleton<TokenCredential>(services =>
+{
+    var options = services.GetRequiredService<IOptions<GraphOptions>>().Value;
+    if (string.IsNullOrWhiteSpace(options.TenantId) ||
+        string.IsNullOrWhiteSpace(options.ClientId) ||
+        string.IsNullOrWhiteSpace(options.ClientSecret) ||
+        string.IsNullOrWhiteSpace(options.MailboxAddress))
+        throw new InvalidOperationException("Graph TenantId, ClientId, ClientSecret and MailboxAddress must be configured.");
+    return new ClientSecretCredential(options.TenantId, options.ClientId, options.ClientSecret);
+});
+builder.Services.AddSingleton<Func<TokenCredential>>(services => services.GetRequiredService<TokenCredential>);
+builder.Services.AddSingleton<IGraphEmailSender, GraphEmailSender>();
+builder.Services.AddHttpClient("graph-email", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
 builder.Services.AddHttpClient("sms-provider", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
@@ -11,7 +33,12 @@ builder.Services.AddSingleton<SmsProviderSender>();
 
 var app = builder.Build();
 
+app.UseExceptionHandler();
+if (app.Environment.IsDevelopment())
+    app.MapOpenApi();
+
 app.MapGet("/", () => Results.Ok("Webhook receiver is running."));
+app.MapEmailEndpoints();
 
 app.MapPost("/api/sms/webhook", async (SmsWebhookRequest request, SmsProviderSender sender, CancellationToken cancellationToken) =>
 {
@@ -26,3 +53,5 @@ app.MapPost("/api/sms/webhook", async (SmsWebhookRequest request, SmsProviderSen
 });
 
 app.Run();
+
+public partial class Program;

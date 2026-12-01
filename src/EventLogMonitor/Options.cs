@@ -49,6 +49,14 @@ public sealed class EmailNotificationOptions
     public List<string> To { get; set; } = [];
 }
 
+public sealed class MailWebhookOptions
+{
+    public bool Enabled { get; set; }
+    public string Url { get; set; } = "";
+    public List<string> To { get; set; } = [];
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
 public sealed class SmsWebhookOptions
 {
     public bool Enabled { get; set; }

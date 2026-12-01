@@ -1,0 +1,33 @@
+@baseUrl = https://localhost:7166
+
+### Send a plain-text email (requires configured Graph credentials).
+POST {{baseUrl}}/api/email/simplesend
+Content-Type: multipart/form-data; boundary=example-boundary
+
+--example-boundary
+Content-Disposition: form-data; name="To"
+
+recipient@example.com
+--example-boundary
+Content-Disposition: form-data; name="Subject"
+
+Event monitor test
+--example-boundary
+Content-Disposition: form-data; name="Body"
+
+This is a test notification.
+--example-boundary
+Content-Disposition: form-data; name="IsHtml"
+
+false
+--example-boundary--
+
+### Missing recipient returns 400.
+POST {{baseUrl}}/api/email/simplesend
+Content-Type: multipart/form-data; boundary=example-boundary
+
+--example-boundary
+Content-Disposition: form-data; name="Subject"
+
+Missing recipient
+--example-boundary--

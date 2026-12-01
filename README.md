@@ -8,7 +8,7 @@ A small .NET 10 Windows Service that watches local Windows Event Logs and sends 
 
 - Subscribes to new events in the configured Windows Event Logs (no periodic polling).
 - Filters by log name, Event ID, provider/source, level, message text, and (where event data permits) IIS application pool.
-- Sends plain-text email through SMTP.
+- Sends plain-text email through SMTP or a Microsoft Graph email webhook.
 - Can call an HTTP/HTTPS SMS-provider webhook with a configurable JSON body and headers.
 - Supports per-rule cooldowns to reduce repeated notifications.
 - Writes service diagnostics to the Windows Application Event Log, source `EventLogMonitor`.
@@ -69,6 +69,10 @@ The sample configuration includes IIS/.NET-focused rules. A generic non-IIS appl
 
 ### Email
 
+The `Notifications:Email` (SMTP) and `Notifications:MailWebhook` sections are independent. A rule must have `NotifyEmail` enabled to use either. If both sections are enabled, both send an email; delivery is attempted separately even if one fails.
+
+#### SMTP
+
 Set `Notifications:Email:Enabled` to `true` and configure:
 
 - `SmtpHost`, `SmtpPort`
@@ -92,6 +96,36 @@ when `DOTNET_ENVIRONMENT` is `Development`; the webhook receiver's development
 launch profile sets its environment to `Development`. These files are copied
 to build output but excluded from publish output. Use environment variables
 or a secure secret store for deployed services.
+
+#### Microsoft Graph mail webhook
+
+Run `EventLogMonitor.WebhookReceiver` separately; the normal publish script publishes the monitor and configurator, not this receiver. Configure the monitor:
+
+```json
+"MailWebhook": {
+  "Enabled": true,
+  "To": [ "admin@example.com" ],
+  "Url": "https://localhost:7166/api/email/simplesend",
+  "Headers": {}
+}
+```
+
+In the receiver, configure `Graph:TenantId`, `Graph:ClientId`, `Graph:ClientSecret`, and `Graph:MailboxAddress`. Register an application in Microsoft Entra ID, grant the Microsoft Graph **application** permission `Mail.Send` with administrator consent, and scope the application's mailbox access as appropriate. For local development, merge the following section into the receiver's ignored `appsettings.Development.json`:
+
+```json
+"Graph": {
+  "TenantId": "<tenant-id>",
+  "ClientId": "<application-client-id>",
+  "ClientSecret": "<client-secret>",
+  "MailboxAddress": "<sender-mailbox>"
+}
+```
+
+In production use environment variables such as `Graph__ClientSecret` or a secure secret store. Never commit credentials.
+
+The receiver exposes `POST /api/email/simplesend`, compatible with EmailSender's multipart fields `To`, `Cc`, `Bcc`, `Subject`, `Body`, `IsHtml`, and `Attachments`. Repeat recipient and attachment fields for multiple values. `To` and `Subject` are required; `IsHtml` defaults to `true`. Attachments are limited to 3 MiB each and 10 MiB per entire request; large-attachment upload is not supported. The monitor itself sends plain text without attachments. Graph is called with `saveToSentItems: false`, so it does not save a Sent Items copy. A `202 Accepted` response means Graph accepted the request, not that delivery is guaranteed. Failed notifications are logged and are not queued for retry.
+
+**The receiver does not authenticate callers.** Run it only on a trusted network and protect it with a firewall and an authenticated HTTPS reverse proxy before exposing it; the monitor's optional `Notifications:MailWebhook:Headers` can supply headers required by that proxy. Do not send credentials over untrusted HTTP. The development launch profile provides local HTTPS; trust the development certificate when needed. See `src\EventLogMonitor.WebhookReceiver\EventLogMonitor.WebhookReceiver.http` for sample requests.
 
 ### SMS webhook
 

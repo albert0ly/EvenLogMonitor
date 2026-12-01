@@ -11,17 +11,20 @@ namespace EventLogMonitor;
 public sealed class NotificationDispatcher
 {
     private readonly EmailNotificationOptions _email;
+    private readonly MailWebhookOptions _mailWebhook;
     private readonly SmsWebhookOptions _sms;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<NotificationDispatcher> _logger;
 
     public NotificationDispatcher(
         IOptions<EmailNotificationOptions> email,
+        IOptions<MailWebhookOptions> mailWebhook,
         IOptions<SmsWebhookOptions> sms,
         IHttpClientFactory httpClientFactory,
         ILogger<NotificationDispatcher> logger)
     {
         _email = email.Value;
+        _mailWebhook = mailWebhook.Value;
         _sms = sms.Value;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
@@ -39,11 +42,25 @@ public sealed class NotificationDispatcher
             {
                 await SendEmailAsync(subject, body, cancellationToken);
                 sent = true;
-                _logger.LogInformation("Email notification sent for rule '{RuleName}'.", rule.Name);
+                _logger.LogInformation("SMTP email notification sent for rule '{RuleName}'.", rule.Name);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Email notification failed for rule '{RuleName}'.", rule.Name);
+            }
+        }
+
+        if (rule.NotifyEmail && _mailWebhook.Enabled)
+        {
+            try
+            {
+                await SendMailWebhookAsync(subject, body, cancellationToken);
+                sent = true;
+                _logger.LogInformation("Mail webhook accepted notification for rule '{RuleName}'.", rule.Name);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Mail webhook notification failed for rule '{RuleName}'.", rule.Name);
             }
         }
 
@@ -96,6 +113,38 @@ public sealed class NotificationDispatcher
             client.Credentials = new NetworkCredential(_email.UserName, _email.Password);
 
         await client.SendMailAsync(mail, cancellationToken);
+    }
+
+    private async Task SendMailWebhookAsync(string subject, string body, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(_mailWebhook.Url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            throw new InvalidOperationException("Mail webhook URL must be an absolute HTTP or HTTPS URL.");
+
+        var recipients = _mailWebhook.To.Where(address => !string.IsNullOrWhiteSpace(address))
+            .Select(address => address.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (recipients.Length == 0)
+            throw new InvalidOperationException("Mail webhook is enabled, but no recipients are configured.");
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+        var content = new MultipartFormDataContent();
+        request.Content = content;
+        foreach (var recipient in recipients)
+            content.Add(new StringContent(recipient, Encoding.UTF8), "To");
+        content.Add(new StringContent(subject, Encoding.UTF8), "Subject");
+        content.Add(new StringContent(body, Encoding.UTF8), "Body");
+        content.Add(new StringContent("false"), "IsHtml");
+
+        foreach (var header in _mailWebhook.Headers)
+            if (!request.Headers.TryAddWithoutValidation(header.Key, header.Value))
+                throw new InvalidOperationException($"Invalid mail webhook request header '{header.Key}'.");
+
+        using var response = await _httpClientFactory.CreateClient("mail-webhook").SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            throw new HttpRequestException($"Mail webhook returned {(int)response.StatusCode} {response.ReasonPhrase}: {responseBody}");
+        }
     }
 
     private async Task SendSmsWebhookAsync(

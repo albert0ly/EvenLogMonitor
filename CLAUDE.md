@@ -8,9 +8,9 @@ EventLogMonitor is a Windows-only .NET 10 solution with three applications:
 
 - `src/EventLogMonitor` is the production Windows Service. It subscribes to configured Windows Event Logs with `EventLogWatcher`, converts records into `EventSnapshot` objects, evaluates enabled `EventRule` filters, and dispatches email and/or HTTP webhook notifications. It does not poll or replay historical events.
 - `src/EventLogMonitor.Configurator` is a Windows Forms rule-builder GUI. It edits only the `EventLogMonitor` section of the service `appsettings.json`, loads recent events for provider/ID/level selection and preview, discovers IIS pools, creates safe test events, and restores starter IIS/.NET templates. Its `Ai` subdirectory integrates optional local Ollama drafting; AI changes remain in memory until explicitly applied and saved.
-- `src/EventLogMonitor.WebhookReceiver` is a small ASP.NET Core `net10.0` webhook adapter. It accepts the generic monitor webhook at `/api/sms/webhook`, validates message/phone numbers, and forwards one request per number to the configured Inforu XML SMS provider. It is a separate development/deployment component, not referenced by the Windows Service project.
+- `src/EventLogMonitor.WebhookReceiver` is a small ASP.NET Core `net10.0` webhook adapter. `/api/sms/webhook` forwards to Inforu, and `/api/email/simplesend` sends through Microsoft Graph without a Sent Items copy. It is a separate development/deployment component, not referenced by the Windows Service project.
 
-The service and configurator target `net10.0-windows`; the webhook receiver targets `net10.0`. Package versions are pinned to `10.0.12`. The solution is `EventLogMonitor.sln`.
+The service and configurator target `net10.0-windows`; the webhook receiver targets `net10.0`. The solution is `EventLogMonitor.sln`.
 
 ## Common commands
 
@@ -23,7 +23,7 @@ dotnet build .\EventLogMonitor.sln -c Release
 dotnet run --project .\src\EventLogMonitor.WebhookReceiver\EventLogMonitor.WebhookReceiver.csproj
 ```
 
-There are currently no test projects or lint configuration in the repository, so `dotnet test` has no tests to execute. If a test project is added, run the whole suite with:
+The xUnit test project exercises the mail webhook and Graph request with fake HTTP and credentials. Run the suite with:
 
 ```powershell
 dotnet test .\EventLogMonitor.sln -c Debug
@@ -54,7 +54,7 @@ The service reads `src/EventLogMonitor/appsettings.json` (or the copy beside the
 
 `IisWorkerProcessMap` refreshes live IIS worker-process-to-pool mappings and is used with event XML/message extraction to support pool filters. `IisApplicationPoolCatalog` is used by the configurator to enumerate IIS pools. IIS-specific attribution is best-effort: events without usable pool fields or a currently mapped process cannot satisfy a pool filter.
 
-`NotificationDispatcher` sends plain-text SMTP mail and generic HTTP/HTTPS webhook requests. Rule channel flags must be enabled in addition to the corresponding global notification setting. Webhook body placeholders are JSON-encoded before substitution; HTTP 2xx is treated as accepted. Keep provider credentials in deployment configuration or environment variables rather than source-controlled defaults.
+`NotificationDispatcher` sends plain-text email using independently enabled SMTP and Graph mail webhook channels, and generic HTTP/HTTPS SMS webhook requests. Rule channel flags must be enabled in addition to the corresponding global notification setting. SMS webhook body placeholders are JSON-encoded before substitution; HTTP 2xx is treated as accepted. Keep provider credentials in deployment configuration or environment variables rather than source-controlled defaults.
 
 The configurator serializes JSON while preserving unrelated sections, so changes made by the GUI should be understood as edits to the service configuration rather than a second configuration system. `RuleTemplates.cs` supplies starter templates. The `Ai` flow is intentionally separate from service runtime: `AiSettings` is stored as `ai-settings.json` beside the configurator, `OllamaClient` talks to the configured local endpoint, and `ScenarioCatalog` maps recognized intents to known event IDs/providers before `RuleDrafter` validates and expands them. See `docs/AI-RULE-DRAFTING.md` when changing this flow.
 
