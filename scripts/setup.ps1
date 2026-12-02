@@ -392,7 +392,13 @@ try {
         $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/" -TimeoutSec 30
         if ($response.StatusCode -ne 200) { throw "Receiver returned HTTP $($response.StatusCode)." }
     } catch {
-        throw "IIS receiver health check failed at $baseUrl. Inspect the IIS application and logs; setup did not install the monitor service. Details: $($_.Exception.Message)"
+        $detail = $_.Exception.Message
+        $logPath = 'C:\ProgramData\EventLogMonitor\Logs\webhookreceiver-.log'
+        if (Test-Path $logPath) {
+            $tail = Get-Content -LiteralPath $logPath -Tail 20 -ErrorAction SilentlyContinue
+            if ($tail) { $detail += "`nRecent receiver log entries:`n$($tail -join "`n")" }
+        }
+        throw "IIS receiver health check failed at $baseUrl. Inspect the IIS application and logs; setup did not install the monitor service. Details: $detail"
     }
     if (Get-Service -Name 'EventLogMonitor' -ErrorAction SilentlyContinue) {
         Write-Host 'Service EventLogMonitor already exists. Reusing existing service installation.'
