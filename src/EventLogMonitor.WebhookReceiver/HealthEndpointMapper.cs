@@ -36,28 +36,53 @@ public static class HealthEndpointMapper
             var serviceSnapshot = await GetServiceStatusAsync(healthOptions.Value.ServiceStatusPath, cancellationToken);
             var service = OperatingSystem.IsWindows()
                 ? GetWindowsServiceStatus()
-                : (running: false, detail: "Windows service checks are only supported on Windows.");
-            var serviceHealthy = service.running || serviceSnapshot?.Running == true;
+                : (registered: false, running: false, detail: "Windows service checks are only supported on Windows.");
+            var runtimeMode = service.registered ? "windows-service" : serviceSnapshot?.Running == true ? "debug-or-standalone" : "not-running";
+            var serviceHealthy = serviceSnapshot?.Running == true || service.running;
+            var serviceStatus = serviceHealthy ? "healthy" : service.registered ? "unhealthy" : serviceSnapshot is null ? "unhealthy" : "degraded";
+            var serviceDetail = service.registered
+                ? service.detail
+                : serviceSnapshot?.Running == true
+                    ? "Runtime snapshot is healthy; Windows service is not installed, likely running in debug or standalone mode."
+                    : service.detail;
             report.Service = new ServiceHealthSummary
             {
                 Running = serviceHealthy,
-                Status = serviceHealthy ? "healthy" : "unhealthy",
-                Detail = service.detail,
+                RegisteredAsWindowsService = service.registered,
+                Status = serviceStatus,
+                Detail = serviceDetail,
+                RuntimeMode = runtimeMode,
                 Snapshot = serviceSnapshot
             };
             report.Checks.Add(new HealthCheckResultItem
             {
-                Name = "eventlogmonitor-service",
-                Status = report.Service.Status,
-                Detail = service.detail,
-                Remediation = serviceHealthy ? null : "Verify the Windows service exists, is installed, and can start under its configured account."
+                Name = "runtime-state",
+                Status = serviceSnapshot?.Running == true ? "healthy" : service.running ? "healthy" : "unhealthy",
+                Detail = serviceSnapshot?.Running == true
+                    ? "Runtime snapshot reports the monitor is active."
+                    : service.running
+                        ? "Windows service is running."
+                        : "No active runtime was detected.",
+                Remediation = serviceSnapshot?.Running == true || service.running ? null : "Start the monitor in debug mode or start the installed Windows service."
+            });
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = "windows-service-registration",
+                Status = service.registered ? (service.running ? "healthy" : "degraded") : serviceSnapshot?.Running == true ? "degraded" : "unhealthy",
+                Detail = service.registered
+                    ? service.detail
+                    : "Windows service registration was not found on this machine.",
+                Remediation = service.registered
+                    ? (service.running ? null : "Start the installed Windows service if production-style hosting is expected.")
+                    : "Install the Windows service for production, or ignore this in local debug mode."
             });
 
             if (mode == "full")
             {
-                report.Notifications.Add(await CheckSmtpAsync(configuration.GetSection("Notifications:Email"), healthOptions.Value, cancellationToken));
-                report.Notifications.Add(await CheckMailWebhookAsync(httpClientFactory, graphOptions.Value, credentialFactory, configuration.GetSection("Notifications:MailWebhook"), healthOptions.Value, cancellationToken));
-                report.Notifications.Add(await CheckSmsWebhookAsync(httpClientFactory, smsProviderSender, smsProviderOptions.Value, configuration.GetSection("Notifications:SmsWebhook"), healthOptions.Value, cancellationToken));
+                var monitorConfiguration = BuildMonitorConfiguration();
+                report.Notifications.Add(await CheckSmtpAsync(monitorConfiguration.GetSection("Notifications:Email"), healthOptions.Value, cancellationToken));
+                report.Notifications.Add(await CheckMailWebhookAsync(httpClientFactory, graphOptions.Value, credentialFactory, monitorConfiguration.GetSection("Notifications:MailWebhook"), healthOptions.Value, cancellationToken));
+                report.Notifications.Add(await CheckSmsWebhookAsync(httpClientFactory, smsProviderSender, smsProviderOptions.Value, monitorConfiguration.GetSection("Notifications:SmsWebhook"), healthOptions.Value, cancellationToken));
             }
 
             AddSnapshotChecks(report, serviceSnapshot, healthOptions.Value, mode == "full", report.Notifications);
@@ -187,6 +212,46 @@ public static class HealthEndpointMapper
         _ => null
     };
 
+    private static IConfiguration BuildMonitorConfiguration()
+    {
+        foreach (var root in EnumerateSearchRoots())
+        {
+            var match = Directory.EnumerateDirectories(root, "EventLogMonitor", SearchOption.AllDirectories)
+                .FirstOrDefault(directory => File.Exists(Path.Combine(directory, "appsettings.json")));
+            if (!string.IsNullOrWhiteSpace(match))
+            {
+                return new ConfigurationBuilder()
+                    .SetBasePath(match)
+                    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+                    .AddJsonFile("appsettings.Development.json", optional: true, reloadOnChange: false)
+                    .AddEnvironmentVariables()
+                    .Build();
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate EventLogMonitor configuration directory.");
+    }
+
+    private static IEnumerable<string> EnumerateSearchRoots()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in new[]
+        {
+            AppContext.BaseDirectory,
+            Directory.GetCurrentDirectory(),
+            Path.GetTempPath()
+        })
+        {
+            var directory = new DirectoryInfo(candidate);
+            while (directory is not null)
+            {
+                if (seen.Add(directory.FullName))
+                    yield return directory.FullName;
+                directory = directory.Parent;
+            }
+        }
+    }
+
     private static async Task<ServiceStatusSnapshot?> GetServiceStatusAsync(string path, CancellationToken cancellationToken)
     {
         if (!File.Exists(path))
@@ -197,19 +262,19 @@ public static class HealthEndpointMapper
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static (bool running, string detail) GetWindowsServiceStatus()
+    private static (bool registered, bool running, string detail) GetWindowsServiceStatus()
     {
         if (!OperatingSystem.IsWindows())
-            return (false, "Windows service checks are only supported on Windows.");
+            return (false, false, "Windows service checks are only supported on Windows.");
 
         try
         {
             using var controller = new ServiceController("Event Log Monitor");
-            return (controller.Status == ServiceControllerStatus.Running, $"Windows service status: {controller.Status}.");
+            return (true, controller.Status == ServiceControllerStatus.Running, $"Windows service status: {controller.Status}.");
         }
         catch (InvalidOperationException ex)
         {
-            return (false, $"Windows service query failed: {ex.Message}");
+            return (false, false, $"Windows service query failed: {ex.Message}");
         }
     }
 

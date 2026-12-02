@@ -52,9 +52,9 @@ public sealed class HealthEndpointTests
 
             using var response = await client.GetAsync("/health?mode=full");
             var payload = await response.Content.ReadAsStringAsync();
-            Assert.True(response.IsSuccessStatusCode, payload);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             using var document = JsonDocument.Parse(payload);
-            Assert.Equal("healthy", document.RootElement.GetProperty("status").GetString());
+            Assert.Equal("degraded", document.RootElement.GetProperty("status").GetString());
             Assert.Equal(3, document.RootElement.GetProperty("notifications").GetArrayLength());
         }
         finally
@@ -92,19 +92,24 @@ public sealed class HealthEndpointTests
                     options.Url = "https://sms.example.com/api/send";
                 });
                 services.RemoveAll<TokenCredential>();
+                services.RemoveAll<IHttpClientFactory>();
+                services.AddSingleton<IHttpClientFactory>(new DefaultHttpClientFactory(new SuccessHandler()));
                 services.AddSingleton<TokenCredential>(new FakeCredential());
                 services.AddHttpClient("graph-email").ConfigurePrimaryHttpMessageHandler(() => new SuccessHandler());
                 services.AddHttpClient("sms-provider").ConfigurePrimaryHttpMessageHandler(() => new SuccessHandler());
+                services.AddTransient(_ => new DefaultHttpClientFactory(new SuccessHandler()));
             });
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Notifications:Email:Enabled"] = "false",
+                    ["Notifications:Email:Enabled"] = "false",
                     ["Notifications:MailWebhook:Enabled"] = "true",
                     ["Notifications:MailWebhook:Url"] = "https://localhost/api/email/simplesend",
-                    ["Notifications:SmsWebhook:Enabled"] = "false",
-                    ["Notifications:SmsWebhook:Url"] = "https://localhost/api/sms/webhook"
+                    ["Notifications:SmsWebhook:Enabled"] = "true",
+                    ["Notifications:SmsWebhook:Url"] = "https://localhost/api/sms/webhook",
+                    ["Notifications:SmsWebhook:PhoneNumbers:0"] = "+15550000000"
                 });
             });
         });
@@ -125,5 +130,10 @@ public sealed class HealthEndpointTests
             {
                 Content = new StringContent("{}")
             });
+    }
+
+    private sealed class DefaultHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 }

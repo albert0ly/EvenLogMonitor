@@ -1,0 +1,100 @@
+using System.Net;
+using System.Text.Json;
+using Azure.Core;
+using EventLogMonitor;
+using EventLogMonitor.WebhookReceiver;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Xunit;
+
+namespace EventLogMonitor.Tests;
+
+public sealed class HealthRuntimeModeTests
+{
+    [Fact]
+    public async Task BasicHealthReportsDebugModeWhenSnapshotExistsButWindowsServiceIsMissing()
+    {
+        var snapshotPath = Path.Combine(Path.GetTempPath(), $"eventlogmonitor-runtime-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(snapshotPath, """
+{
+  "Running": true,
+  "Status": "Running",
+  "LastStartedAtUtc": "2099-12-01T08:00:00Z",
+  "LastStatusUpdatedAtUtc": "2099-12-01T08:00:00Z",
+  "LastEventProcessedAtUtc": "2099-12-01T08:00:00Z",
+  "Logs": ["Application"],
+  "EnabledRuleCount": 1
+}
+""");
+
+        try
+        {
+            using var factory = CreateFactory(snapshotPath);
+            using var client = factory.CreateClient();
+            using var response = await client.GetAsync("/health");
+            var payload = await response.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            using var document = JsonDocument.Parse(payload);
+            var service = document.RootElement.GetProperty("service");
+            Assert.Equal("debug-or-standalone", service.GetProperty("runtimeMode").GetString());
+            Assert.Equal("healthy", service.GetProperty("status").GetString());
+            Assert.False(service.GetProperty("registeredAsWindowsService").GetBoolean());
+
+            var checks = document.RootElement.GetProperty("checks").EnumerateArray().ToList();
+            Assert.Contains(checks, check =>
+                check.GetProperty("name").GetString() == "windows-service-registration" &&
+                check.GetProperty("status").GetString() == "degraded");
+        }
+        finally
+        {
+            if (File.Exists(snapshotPath))
+                File.Delete(snapshotPath);
+        }
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory(string snapshotPath) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseContentRoot(Path.GetFullPath(@"..\..\..\..\..\src\EventLogMonitor.WebhookReceiver", AppContext.BaseDirectory));
+            builder.ConfigureServices(services =>
+            {
+                services.PostConfigure<GraphOptions>(options =>
+                {
+                    options.TenantId = "tenant";
+                    options.ClientId = "client";
+                    options.ClientSecret = "secret";
+                    options.MailboxAddress = "sender@example.com";
+                });
+                services.PostConfigure<HealthEndpointOptions>(options =>
+                {
+                    options.ServiceStatusPath = snapshotPath;
+                    options.HeartbeatMaxAgeMinutes = 60;
+                    options.LastProcessedEventMaxAgeMinutes = 60;
+                });
+                services.RemoveAll<TokenCredential>();
+                services.AddSingleton<TokenCredential>(new FakeCredential());
+            });
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Notifications:Email:Enabled"] = "false",
+                    ["Notifications:MailWebhook:Enabled"] = "false",
+                    ["Notifications:SmsWebhook:Enabled"] = "false"
+                });
+            });
+        });
+
+    private sealed class FakeCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("token", DateTimeOffset.UtcNow.AddMinutes(30));
+
+        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+}

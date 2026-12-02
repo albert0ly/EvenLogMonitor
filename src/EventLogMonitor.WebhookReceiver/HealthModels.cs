@@ -71,8 +71,10 @@ public sealed class ServiceHealthSummary
 {
     public string Name { get; set; } = "Event Log Monitor";
     public bool Running { get; set; }
+    public bool RegisteredAsWindowsService { get; set; }
     public string Status { get; set; } = "unknown";
     public string? Detail { get; set; }
+    public string RuntimeMode { get; set; } = "unknown";
     public ServiceStatusSnapshot? Snapshot { get; set; }
 }
 
