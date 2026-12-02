@@ -155,6 +155,22 @@ public static class HealthEndpointMapper
             });
         }
 
+        if (snapshot.WatcherStates.Length > 0)
+        {
+            foreach (var watcher in snapshot.WatcherStates)
+            {
+                report.Checks.Add(new HealthCheckResultItem
+                {
+                    Name = $"watcher:{watcher.LogName}",
+                    Status = watcher.Subscribed ? "healthy" : "degraded",
+                    Detail = watcher.Subscribed
+                        ? $"Watcher is subscribed. Consecutive failures: {watcher.ConsecutiveFailures}."
+                        : $"Watcher is not currently subscribed. Consecutive failures: {watcher.ConsecutiveFailures}. Last error: {watcher.LastError}",
+                    Remediation = watcher.Subscribed ? null : $"Recreate the watcher for log '{watcher.LogName}' and verify permissions for that Event Log channel."
+                });
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(snapshot.LastError))
         {
             report.Checks.Add(new HealthCheckResultItem

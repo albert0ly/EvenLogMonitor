@@ -23,6 +23,7 @@ public sealed class ServiceStatusSnapshot
     public string? LastError { get; set; }
     public string[] Logs { get; set; } = [];
     public int EnabledRuleCount { get; set; }
+    public WatcherStateSnapshot[] WatcherStates { get; set; } = [];
 }
 
 public sealed class NotificationProbeRequest
@@ -84,4 +85,16 @@ public sealed class HealthCheckResultItem
     public string Status { get; set; } = "unknown";
     public string? Detail { get; set; }
     public string? Remediation { get; set; }
+}
+
+public sealed class WatcherStateSnapshot
+{
+    public string LogName { get; set; } = string.Empty;
+    public bool Subscribed { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset? LastSubscribeAttemptAtUtc { get; set; }
+    public DateTimeOffset? LastEventReceivedAtUtc { get; set; }
+    public DateTimeOffset? LastFailureAtUtc { get; set; }
+    public DateTimeOffset? LastRecoveredAtUtc { get; set; }
+    public string? LastError { get; set; }
 }
