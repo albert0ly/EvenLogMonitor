@@ -50,8 +50,6 @@ public static class HealthEndpointMapper
                 Detail = service.detail
             });
 
-            AddSnapshotChecks(report, serviceSnapshot);
-
             if (mode == "full")
             {
                 report.Notifications.Add(await CheckSmtpAsync(configuration.GetSection("Notifications:Email"), healthOptions.Value, cancellationToken));
@@ -59,6 +57,7 @@ public static class HealthEndpointMapper
                 report.Notifications.Add(await CheckSmsWebhookAsync(httpClientFactory, smsProviderSender, smsProviderOptions.Value, configuration.GetSection("Notifications:SmsWebhook"), healthOptions.Value, cancellationToken));
             }
 
+            AddSnapshotChecks(report, serviceSnapshot, healthOptions.Value, mode == "full", report.Notifications);
             report.Status = ComputeOverallStatus(report);
             var statusCode = report.Status == "healthy"
                 ? StatusCodes.Status200OK
@@ -70,7 +69,7 @@ public static class HealthEndpointMapper
         .WithDescription("Use /health for basic status and /health?mode=full to probe notification channels.");
     }
 
-    private static void AddSnapshotChecks(HealthReport report, ServiceStatusSnapshot? snapshot)
+    private static void AddSnapshotChecks(HealthReport report, ServiceStatusSnapshot? snapshot, HealthEndpointOptions options, bool fullMode, IReadOnlyCollection<ChannelHealthResult> notifications)
     {
         if (snapshot is null)
         {
@@ -83,6 +82,7 @@ public static class HealthEndpointMapper
             return;
         }
 
+        var now = DateTimeOffset.UtcNow;
         report.Checks.Add(new HealthCheckResultItem
         {
             Name = "enabled-rules",
@@ -99,12 +99,27 @@ public static class HealthEndpointMapper
                 : "No logs are configured."
         });
 
+        AddAgeCheck(report, "service-heartbeat", snapshot.LastStatusUpdatedAtUtc, options.HeartbeatMaxAgeMinutes, now,
+            "Service status was updated recently.",
+            "Service status snapshot is stale. The service may be hung or not updating health state.");
+
+        AddAgeCheck(report, "last-event-processed", snapshot.LastEventProcessedAtUtc, options.LastProcessedEventMaxAgeMinutes, now,
+            "Recent event processing activity detected.",
+            "No event has been processed within the configured threshold.");
+
+        if (fullMode && notifications.Any(channel => channel.Enabled))
+        {
+            AddAgeCheck(report, "last-notification-success", snapshot.LastNotificationSuccessAtUtc, options.LastNotificationSuccessMaxAgeMinutes, now,
+                "Notification success timestamp is recent.",
+                "No successful notification was recorded within the configured threshold.");
+        }
+
         if (snapshot.LastStartedAtUtc is not null)
         {
             report.Checks.Add(new HealthCheckResultItem
             {
-                Name = "service-heartbeat",
-                Status = snapshot.Running ? "healthy" : "degraded",
+                Name = "service-start-time",
+                Status = "healthy",
                 Detail = $"Last started at {snapshot.LastStartedAtUtc:O}."
             });
         }
@@ -118,6 +133,41 @@ public static class HealthEndpointMapper
                 Detail = snapshot.LastError
             });
         }
+    }
+
+    private static void AddAgeCheck(
+        HealthReport report,
+        string name,
+        DateTimeOffset? value,
+        int maxAgeMinutes,
+        DateTimeOffset now,
+        string healthyMessage,
+        string staleMessage)
+    {
+        if (maxAgeMinutes <= 0)
+            return;
+
+        if (value is null)
+        {
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = name,
+                Status = "degraded",
+                Detail = "No timestamp has been recorded yet."
+            });
+            return;
+        }
+
+        var age = now - value.Value;
+        var status = age <= TimeSpan.FromMinutes(maxAgeMinutes) ? "healthy" : "degraded";
+        report.Checks.Add(new HealthCheckResultItem
+        {
+            Name = name,
+            Status = status,
+            Detail = status == "healthy"
+                ? $"{healthyMessage} Last value: {value:O}; age: {age.TotalMinutes:F1} minutes."
+                : $"{staleMessage} Last value: {value:O}; age: {age.TotalMinutes:F1} minutes; threshold: {maxAgeMinutes} minutes."
+        });
     }
 
     private static async Task<ServiceStatusSnapshot?> GetServiceStatusAsync(string path, CancellationToken cancellationToken)

@@ -20,6 +20,7 @@ public sealed class ServiceStatusWriter
         snapshot.Running = true;
         snapshot.Status = "Running";
         snapshot.LastStartedAtUtc = DateTimeOffset.UtcNow;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Logs = _options.Logs.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         snapshot.EnabledRuleCount = _options.Rules.Count(r => r.Enabled);
         snapshot.LastError = null;
@@ -28,6 +29,7 @@ public sealed class ServiceStatusWriter
     public Task MarkEventReceivedAsync(CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.LastEventReceivedAtUtc = DateTimeOffset.UtcNow;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Running = true;
         snapshot.Status = "Running";
     }, cancellationToken);
@@ -35,6 +37,7 @@ public sealed class ServiceStatusWriter
     public Task MarkEventProcessedAsync(CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.LastEventProcessedAtUtc = DateTimeOffset.UtcNow;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Running = true;
         snapshot.Status = "Running";
     }, cancellationToken);
@@ -42,6 +45,7 @@ public sealed class ServiceStatusWriter
     public Task MarkNotificationAttemptAsync(CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.LastNotificationAttemptAtUtc = DateTimeOffset.UtcNow;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Running = true;
         snapshot.Status = "Running";
     }, cancellationToken);
@@ -49,6 +53,7 @@ public sealed class ServiceStatusWriter
     public Task MarkNotificationSuccessAsync(CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.LastNotificationSuccessAtUtc = DateTimeOffset.UtcNow;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Running = true;
         snapshot.Status = "Running";
         snapshot.LastError = null;
@@ -57,6 +62,7 @@ public sealed class ServiceStatusWriter
     public Task MarkErrorAsync(string message, CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.LastError = message;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Running = true;
         snapshot.Status = "RunningWithErrors";
     }, cancellationToken);
@@ -64,6 +70,7 @@ public sealed class ServiceStatusWriter
     public Task MarkStoppedAsync(CancellationToken cancellationToken) => WriteAsync(snapshot =>
     {
         snapshot.Running = false;
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
         snapshot.Status = "Stopped";
     }, cancellationToken);
 
@@ -100,6 +107,7 @@ public sealed class ServiceStatusWriter
         public bool Running { get; set; }
         public string Status { get; set; } = "Unknown";
         public DateTimeOffset? LastStartedAtUtc { get; set; }
+        public DateTimeOffset? LastStatusUpdatedAtUtc { get; set; }
         public DateTimeOffset? LastEventReceivedAtUtc { get; set; }
         public DateTimeOffset? LastEventProcessedAtUtc { get; set; }
         public DateTimeOffset? LastNotificationAttemptAtUtc { get; set; }

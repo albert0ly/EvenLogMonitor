@@ -5,6 +5,9 @@ public sealed class HealthEndpointOptions
     public string ServiceStatusPath { get; set; } = @"C:\ProgramData\EventLogMonitor\service-status.json";
     public string HealthCheckEmail { get; set; } = string.Empty;
     public string HealthCheckPhone { get; set; } = string.Empty;
+    public int HeartbeatMaxAgeMinutes { get; set; } = 15;
+    public int LastProcessedEventMaxAgeMinutes { get; set; } = 60;
+    public int LastNotificationSuccessMaxAgeMinutes { get; set; } = 120;
 }
 
 public sealed class ServiceStatusSnapshot
@@ -12,6 +15,7 @@ public sealed class ServiceStatusSnapshot
     public bool Running { get; set; }
     public string Status { get; set; } = "Unknown";
     public DateTimeOffset? LastStartedAtUtc { get; set; }
+    public DateTimeOffset? LastStatusUpdatedAtUtc { get; set; }
     public DateTimeOffset? LastEventReceivedAtUtc { get; set; }
     public DateTimeOffset? LastEventProcessedAtUtc { get; set; }
     public DateTimeOffset? LastNotificationAttemptAtUtc { get; set; }

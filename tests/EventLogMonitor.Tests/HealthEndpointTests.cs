@@ -37,6 +37,9 @@ public sealed class HealthEndpointTests
   "Running": true,
   "Status": "Running",
   "LastStartedAtUtc": "2026-12-01T08:00:00Z",
+  "LastStatusUpdatedAtUtc": "2099-12-01T08:00:00Z",
+  "LastEventProcessedAtUtc": "2099-12-01T08:00:00Z",
+  "LastNotificationSuccessAtUtc": "2099-12-01T08:00:00Z",
   "Logs": ["Application", "System"],
   "EnabledRuleCount": 2
 }
@@ -79,6 +82,9 @@ public sealed class HealthEndpointTests
                     options.ServiceStatusPath = snapshotPath ?? Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.json");
                     options.HealthCheckEmail = "health@example.com";
                     options.HealthCheckPhone = "+15550000000";
+                    options.HeartbeatMaxAgeMinutes = 15;
+                    options.LastProcessedEventMaxAgeMinutes = 60;
+                    options.LastNotificationSuccessMaxAgeMinutes = 120;
                 });
                 services.PostConfigure<SmsProviderOptions>(options =>
                 {
