@@ -32,11 +32,25 @@ builder.Services.Configure<SmsWebhookOptions>(builder.Configuration.GetSection("
 builder.Services.AddHttpClient("sms-webhook", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(20);
+}).ConfigurePrimaryHttpMessageHandler(services =>
+{
+    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<SmsWebhookOptions>>().Value;
+    var handler = new HttpClientHandler();
+    if (options.IgnoreCertificateErrors)
+        handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+    return handler;
 });
 builder.Services.AddHttpClient("mail-webhook", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+}).ConfigurePrimaryHttpMessageHandler(services =>
+{
+    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MailWebhookOptions>>().Value;
+    var handler = new HttpClientHandler { AllowAutoRedirect = false };
+    if (options.IgnoreCertificateErrors)
+        handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+    return handler;
+});
 builder.Services.AddSingleton<ServiceStatusWriter>();
 builder.Services.AddSingleton<WatcherStatusTracker>();
 builder.Services.AddSingleton<NotificationDispatcher>();

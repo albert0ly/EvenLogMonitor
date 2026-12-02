@@ -53,6 +53,7 @@ public sealed class MailWebhookOptions
 {
     public bool Enabled { get; set; }
     public string Url { get; set; } = "";
+    public bool IgnoreCertificateErrors { get; set; }
     public List<string> To { get; set; } = [];
     public string HealthCheckEmail { get; set; } = "";
     public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -62,6 +63,7 @@ public sealed class SmsWebhookOptions
 {
     public bool Enabled { get; set; }
     public string Url { get; set; } = "";
+    public bool IgnoreCertificateErrors { get; set; }
     public string Method { get; set; } = "POST";
     public string ContentType { get; set; } = "application/json";
 
