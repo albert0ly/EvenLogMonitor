@@ -7,6 +7,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<SmsProviderOptions>(builder.Configuration.GetSection("SmsProvider"));
 builder.Services.Configure<GraphOptions>(builder.Configuration.GetSection("Graph"));
+builder.Services.Configure<HealthEndpointOptions>(builder.Configuration.GetSection("Health"));
 builder.Services.AddSingleton<TokenCredential>(services =>
 {
     var options = services.GetRequiredService<IOptions<GraphOptions>>().Value;
@@ -38,6 +39,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 
 app.MapGet("/", () => Results.Ok("Webhook receiver is running."));
+app.MapHealthEndpoint();
 app.MapEmailEndpoints();
 
 app.MapPost("/api/sms/webhook", async (SmsWebhookRequest request, SmsProviderSender sender, CancellationToken cancellationToken) =>

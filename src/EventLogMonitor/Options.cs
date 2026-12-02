@@ -54,6 +54,7 @@ public sealed class MailWebhookOptions
     public bool Enabled { get; set; }
     public string Url { get; set; } = "";
     public List<string> To { get; set; } = [];
+    public string HealthCheckEmail { get; set; } = "";
     public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -66,6 +67,7 @@ public sealed class SmsWebhookOptions
 
     // Phone numbers are sent as part of the webhook request body.
     public List<string> PhoneNumbers { get; set; } = [];
+    public string HealthCheckPhone { get; set; } = "";
 
     // Use JSON string/value placeholders.
     // Available placeholders: {{message}}, {{subject}}, {{machine}}, {{log}},

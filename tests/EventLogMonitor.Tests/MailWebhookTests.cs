@@ -115,7 +115,7 @@ public sealed class MailWebhookTests
             Url = "https://receiver.example.com/api/email/simplesend"
         };
         var dispatcher = new NotificationDispatcher(Options.Create(new EmailNotificationOptions()), Options.Create(options), Options.Create(new SmsWebhookOptions()),
-            new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance);
+            new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance, CreateServiceStatusWriter());
         var rule = new EventRule { Name = "Example", NotifyEmail = true, NotifySms = false };
         var item = new EventSnapshot("host", "Application", 42, "provider", 2, "Error",
             DateTime.UtcNow, 1, "event message", null, []);
@@ -139,7 +139,7 @@ public sealed class MailWebhookTests
             Url = new Uri(client.BaseAddress!, "/api/email/simplesend").AbsoluteUri
         };
         var dispatcher = new NotificationDispatcher(Options.Create(new EmailNotificationOptions()), Options.Create(options), Options.Create(new SmsWebhookOptions()),
-            new ExistingClientFactory(client), NullLogger<NotificationDispatcher>.Instance);
+            new ExistingClientFactory(client), NullLogger<NotificationDispatcher>.Instance, CreateServiceStatusWriter());
         var rule = new EventRule { Name = "Example", NotifyEmail = true, NotifySms = false };
         var item = new EventSnapshot("host", "Application", 42, "provider", 2, "Error",
             DateTime.UtcNow, 1, "event message", null, []);
@@ -161,7 +161,7 @@ public sealed class MailWebhookTests
         var smtp = new EmailNotificationOptions { Enabled = true };
         var webhook = new MailWebhookOptions { Enabled = true, Url = "https://receiver.example.com/api/email/simplesend", To = ["user@example.com"] };
         var dispatcher = new NotificationDispatcher(Options.Create(smtp), Options.Create(webhook), Options.Create(new SmsWebhookOptions()),
-            new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance);
+            new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance, CreateServiceStatusWriter());
         var rule = new EventRule { Name = "Example", NotifyEmail = true, NotifySms = false };
         var item = new EventSnapshot("host", "Application", 42, "provider", 2, "Error",
             DateTime.UtcNow, 1, "event message", null, []);
@@ -192,7 +192,7 @@ public sealed class MailWebhookTests
                 To = ["webhook@example.com"]
             };
             var dispatcher = new NotificationDispatcher(Options.Create(smtp), Options.Create(webhook),
-                Options.Create(new SmsWebhookOptions()), new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance);
+                Options.Create(new SmsWebhookOptions()), new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance, CreateServiceStatusWriter());
             var rule = new EventRule { Name = "Example", NotifyEmail = true, NotifySms = false };
             var item = new EventSnapshot("host", "Application", 42, "provider", 2, "Error",
                 DateTime.UtcNow, 1, "event message", null, []);
@@ -213,7 +213,7 @@ public sealed class MailWebhookTests
         var handler = new CapturingHandler(HttpStatusCode.Accepted);
         var webhook = new MailWebhookOptions { Enabled = true, Url = "https://receiver.example.com/api/email/simplesend", To = ["user@example.com"] };
         var dispatcher = new NotificationDispatcher(Options.Create(new EmailNotificationOptions()), Options.Create(webhook),
-            Options.Create(new SmsWebhookOptions()), new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance);
+            Options.Create(new SmsWebhookOptions()), new SingleClientFactory(handler), NullLogger<NotificationDispatcher>.Instance, CreateServiceStatusWriter());
         var rule = new EventRule { Name = "Example", NotifyEmail = false, NotifySms = false };
         var item = new EventSnapshot("host", "Application", 42, "provider", 2, "Error",
             DateTime.UtcNow, 1, "event message", null, []);
@@ -296,6 +296,9 @@ public sealed class MailWebhookTests
             form.Add(new StringContent(value), name);
         return form;
     }
+
+    private static ServiceStatusWriter CreateServiceStatusWriter() =>
+        new(Options.Create(new EventLogMonitorOptions()));
 
     private sealed class FakeCredential : TokenCredential
     {

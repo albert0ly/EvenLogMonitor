@@ -14,6 +14,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
     private readonly NotificationDispatcher _notifications;
     private readonly ILogger<EventLogMonitorWorker> _logger;
     private readonly IisWorkerProcessMap _iisWorkerProcesses;
+    private readonly ServiceStatusWriter _serviceStatusWriter;
     private readonly Channel<EventSnapshot> _events = Channel.CreateUnbounded<EventSnapshot>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly List<EventLogWatcher> _watchers = [];
@@ -24,11 +25,13 @@ public sealed class EventLogMonitorWorker : BackgroundService
         IOptions<EventLogMonitorOptions> options,
         NotificationDispatcher notifications,
         IisWorkerProcessMap iisWorkerProcesses,
+        ServiceStatusWriter serviceStatusWriter,
         ILogger<EventLogMonitorWorker> logger)
     {
         _options = options.Value;
         _notifications = notifications;
         _iisWorkerProcesses = iisWorkerProcesses;
+        _serviceStatusWriter = serviceStatusWriter;
         _logger = logger;
 
         foreach (var rule in _options.Rules.Where(r => r.Enabled))
@@ -50,6 +53,8 @@ public sealed class EventLogMonitorWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await _serviceStatusWriter.MarkStartedAsync(stoppingToken);
+
         if (_rules.Count == 0)
             _logger.LogWarning("No enabled rules are configured. Add rules in appsettings.json.");
 
@@ -134,7 +139,9 @@ public sealed class EventLogMonitorWorker : BackgroundService
                 ProcessId: processId,
                 ApplicationPoolNames: poolNames.ToArray());
 
-            if (!_events.Writer.TryWrite(snapshot))
+            if (_events.Writer.TryWrite(snapshot))
+                _ = _serviceStatusWriter.MarkEventReceivedAsync(CancellationToken.None);
+            else
                 _logger.LogWarning("Could not queue event {EventId} from {LogName}.", snapshot.EventId, snapshot.LogName);
         }
         catch (Exception ex)
@@ -177,6 +184,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
                 rule.Name, item.Machine, item.LogName, item.EventId, item.Provider);
 
             var sent = await _notifications.SendAsync(rule, item, cancellationToken);
+            await _serviceStatusWriter.MarkEventProcessedAsync(cancellationToken);
             if (sent && rule.CooldownSeconds > 0)
                 _lastNotified[rule.Name] = now;
         }
@@ -315,8 +323,9 @@ public sealed class EventLogMonitorWorker : BackgroundService
         _ => "Unknown"
     };
 
-    public override Task StopAsync(CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        await _serviceStatusWriter.MarkStoppedAsync(cancellationToken);
         foreach (var watcher in _watchers)
         {
             try
@@ -331,7 +340,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
             }
         }
         _events.Writer.TryComplete();
-        return base.StopAsync(cancellationToken);
+        await base.StopAsync(cancellationToken);
     }
 
     private sealed record CompiledRule(EventRule Rule, Regex? MessageRegex);

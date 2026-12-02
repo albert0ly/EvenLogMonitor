@@ -1,0 +1,382 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.ServiceProcess;
+using System.Text.Json;
+using Azure.Core;
+using Microsoft.Extensions.Options;
+
+namespace EventLogMonitor.WebhookReceiver;
+
+public static class HealthEndpointMapper
+{
+    public static void MapHealthEndpoint(this WebApplication app)
+    {
+        app.MapGet("/health", async (
+            HttpContext context,
+            IConfiguration configuration,
+            IHttpClientFactory httpClientFactory,
+            SmsProviderSender smsProviderSender,
+            Func<TokenCredential> credentialFactory,
+            IOptions<GraphOptions> graphOptions,
+            IOptions<SmsProviderOptions> smsProviderOptions,
+            IOptions<HealthEndpointOptions> healthOptions,
+            CancellationToken cancellationToken) =>
+        {
+            var mode = string.Equals(context.Request.Query["mode"], "full", StringComparison.OrdinalIgnoreCase)
+                ? "full"
+                : "basic";
+            var report = new HealthReport
+            {
+                Mode = mode,
+                CheckedAtUtc = DateTimeOffset.UtcNow
+            };
+
+            var serviceSnapshot = await GetServiceStatusAsync(healthOptions.Value.ServiceStatusPath, cancellationToken);
+            var service = OperatingSystem.IsWindows()
+                ? GetWindowsServiceStatus()
+                : (running: false, detail: "Windows service checks are only supported on Windows.");
+            var serviceHealthy = service.running || serviceSnapshot?.Running == true;
+            report.Service = new ServiceHealthSummary
+            {
+                Running = serviceHealthy,
+                Status = serviceHealthy ? "healthy" : "unhealthy",
+                Detail = service.detail,
+                Snapshot = serviceSnapshot
+            };
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = "eventlogmonitor-service",
+                Status = report.Service.Status,
+                Detail = service.detail
+            });
+
+            AddSnapshotChecks(report, serviceSnapshot);
+
+            if (mode == "full")
+            {
+                report.Notifications.Add(await CheckSmtpAsync(configuration.GetSection("Notifications:Email"), healthOptions.Value, cancellationToken));
+                report.Notifications.Add(await CheckMailWebhookAsync(httpClientFactory, graphOptions.Value, credentialFactory, configuration.GetSection("Notifications:MailWebhook"), healthOptions.Value, cancellationToken));
+                report.Notifications.Add(await CheckSmsWebhookAsync(httpClientFactory, smsProviderSender, smsProviderOptions.Value, configuration.GetSection("Notifications:SmsWebhook"), healthOptions.Value, cancellationToken));
+            }
+
+            report.Status = ComputeOverallStatus(report);
+            var statusCode = report.Status == "healthy"
+                ? StatusCodes.Status200OK
+                : StatusCodes.Status503ServiceUnavailable;
+            return Results.Json(report, statusCode: statusCode);
+        })
+        .WithName("Health")
+        .WithSummary("Checks Event Log Monitor and notification delivery health")
+        .WithDescription("Use /health for basic status and /health?mode=full to probe notification channels.");
+    }
+
+    private static void AddSnapshotChecks(HealthReport report, ServiceStatusSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = "service-status-snapshot",
+                Status = "degraded",
+                Detail = "Service status snapshot file was not found."
+            });
+            return;
+        }
+
+        report.Checks.Add(new HealthCheckResultItem
+        {
+            Name = "enabled-rules",
+            Status = snapshot.EnabledRuleCount > 0 ? "healthy" : "degraded",
+            Detail = $"Enabled rules: {snapshot.EnabledRuleCount}."
+        });
+
+        report.Checks.Add(new HealthCheckResultItem
+        {
+            Name = "configured-logs",
+            Status = snapshot.Logs.Length > 0 ? "healthy" : "degraded",
+            Detail = snapshot.Logs.Length > 0
+                ? $"Logs: {string.Join(", ", snapshot.Logs)}"
+                : "No logs are configured."
+        });
+
+        if (snapshot.LastStartedAtUtc is not null)
+        {
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = "service-heartbeat",
+                Status = snapshot.Running ? "healthy" : "degraded",
+                Detail = $"Last started at {snapshot.LastStartedAtUtc:O}."
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.LastError))
+        {
+            report.Checks.Add(new HealthCheckResultItem
+            {
+                Name = "service-last-error",
+                Status = "degraded",
+                Detail = snapshot.LastError
+            });
+        }
+    }
+
+    private static async Task<ServiceStatusSnapshot?> GetServiceStatusAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        await using var stream = File.OpenRead(path);
+        return await JsonSerializer.DeserializeAsync<ServiceStatusSnapshot>(stream, cancellationToken: cancellationToken);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static (bool running, string detail) GetWindowsServiceStatus()
+    {
+        if (!OperatingSystem.IsWindows())
+            return (false, "Windows service checks are only supported on Windows.");
+
+        try
+        {
+            using var controller = new ServiceController("Event Log Monitor");
+            return (controller.Status == ServiceControllerStatus.Running, $"Windows service status: {controller.Status}.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (false, $"Windows service query failed: {ex.Message}");
+        }
+    }
+
+    private static async Task<ChannelHealthResult> CheckSmtpAsync(IConfiguration configuration, HealthEndpointOptions healthOptions, CancellationToken cancellationToken)
+    {
+        var result = new ChannelHealthResult { Channel = "email" };
+        var enabled = configuration.GetValue<bool>("Enabled");
+        result.Enabled = enabled;
+        if (!enabled)
+        {
+            result.Status = "disabled";
+            result.Healthy = true;
+            result.Detail = "SMTP notification channel is disabled.";
+            return result;
+        }
+
+        var host = configuration["SmtpHost"];
+        var from = configuration["From"];
+        var recipients = configuration.GetSection("To").Get<string[]>() ?? [];
+        var healthRecipient = healthOptions.HealthCheckEmail;
+        result.Configured = !string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(from) && (!string.IsNullOrWhiteSpace(healthRecipient) || recipients.Length > 0);
+        result.Checked = true;
+
+        if (!result.Configured)
+        {
+            result.Status = "degraded";
+            result.Detail = "SMTP is enabled but SmtpHost, From, or health check recipient is missing.";
+            return result;
+        }
+
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(5));
+            await client.ConnectAsync(host!, configuration.GetValue("SmtpPort", 587), connectCts.Token);
+            result.Healthy = true;
+            result.Status = "healthy";
+            result.Detail = $"SMTP server {host}:{configuration.GetValue("SmtpPort", 587)} accepted a TCP connection.";
+        }
+        catch (Exception ex)
+        {
+            result.Status = "unhealthy";
+            result.Detail = ex.Message;
+        }
+
+        return result;
+    }
+
+    private static async Task<ChannelHealthResult> CheckMailWebhookAsync(
+        IHttpClientFactory httpClientFactory,
+        GraphOptions graphOptions,
+        Func<TokenCredential> credentialFactory,
+        IConfiguration configuration,
+        HealthEndpointOptions healthOptions,
+        CancellationToken cancellationToken)
+    {
+        var result = new ChannelHealthResult { Channel = "mailWebhook" };
+        var enabled = configuration.GetValue<bool>("Enabled");
+        result.Enabled = enabled;
+        if (!enabled)
+        {
+            result.Status = "disabled";
+            result.Healthy = true;
+            result.Detail = "Mail webhook channel is disabled.";
+            return result;
+        }
+
+        var url = configuration["Url"];
+        var recipients = configuration.GetSection("To").Get<string[]>() ?? [];
+        var probeRecipient = string.IsNullOrWhiteSpace(healthOptions.HealthCheckEmail) ? recipients.FirstOrDefault() : healthOptions.HealthCheckEmail;
+        result.Configured = Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(probeRecipient);
+        result.Checked = true;
+
+        if (!result.Configured)
+        {
+            result.Status = "degraded";
+            result.Detail = "Mail webhook is enabled but Url or health check recipient is missing.";
+            return result;
+        }
+
+        result.Graph = await ProbeGraphAsync(graphOptions, credentialFactory, cancellationToken);
+
+        try
+        {
+            using var content = new MultipartFormDataContent();
+            content.Add(new StringContent(probeRecipient!), "To");
+            content.Add(new StringContent($"EventLogMonitor health check {DateTimeOffset.UtcNow:O}"), "Subject");
+            content.Add(new StringContent("This is an automated health check message."), "Body");
+            content.Add(new StringContent("false"), "IsHtml");
+            using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
+            using var response = await httpClientFactory.CreateClient("graph-email").SendAsync(request, cancellationToken);
+            result.StatusCode = (int)response.StatusCode;
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            result.Response = string.IsNullOrWhiteSpace(body) ? null : body;
+            result.Healthy = response.IsSuccessStatusCode;
+            result.Status = response.IsSuccessStatusCode ? "healthy" : "unhealthy";
+            result.Detail = response.IsSuccessStatusCode
+                ? "Mail webhook accepted the health check message."
+                : $"Mail webhook returned {(int)response.StatusCode} {response.ReasonPhrase}.";
+        }
+        catch (Exception ex)
+        {
+            result.Status = "unhealthy";
+            result.Detail = ex.Message;
+        }
+
+        return result;
+    }
+
+    private static async Task<GraphProbeResult> ProbeGraphAsync(GraphOptions options, Func<TokenCredential> credentialFactory, CancellationToken cancellationToken)
+    {
+        var result = new GraphProbeResult
+        {
+            Configured = !string.IsNullOrWhiteSpace(options.TenantId) &&
+                         !string.IsNullOrWhiteSpace(options.ClientId) &&
+                         !string.IsNullOrWhiteSpace(options.ClientSecret) &&
+                         !string.IsNullOrWhiteSpace(options.MailboxAddress)
+        };
+
+        if (!result.Configured)
+        {
+            result.Status = "degraded";
+            result.Detail = "Graph credentials or mailbox address are missing.";
+            return result;
+        }
+
+        try
+        {
+            var token = await credentialFactory().GetTokenAsync(new TokenRequestContext(["https://graph.microsoft.com/.default"]), cancellationToken);
+            result.TokenAcquired = !string.IsNullOrWhiteSpace(token.Token);
+            result.SendMailEndpointReachable = true;
+            result.Status = result.TokenAcquired ? "healthy" : "degraded";
+            result.Detail = result.TokenAcquired
+                ? $"Graph token acquired for mailbox {options.MailboxAddress}."
+                : "Graph token was empty.";
+        }
+        catch (Exception ex)
+        {
+            result.Status = "unhealthy";
+            result.Detail = ex.Message;
+        }
+
+        return result;
+    }
+
+    private static async Task<ChannelHealthResult> CheckSmsWebhookAsync(
+        IHttpClientFactory httpClientFactory,
+        SmsProviderSender smsProviderSender,
+        SmsProviderOptions smsProviderOptions,
+        IConfiguration configuration,
+        HealthEndpointOptions healthOptions,
+        CancellationToken cancellationToken)
+    {
+        var result = new ChannelHealthResult { Channel = "smsWebhook" };
+        var enabled = configuration.GetValue<bool>("Enabled");
+        result.Enabled = enabled;
+        if (!enabled)
+        {
+            result.Status = "disabled";
+            result.Healthy = true;
+            result.Detail = "SMS webhook channel is disabled.";
+            return result;
+        }
+
+        var url = configuration["Url"];
+        var configuredPhones = configuration.GetSection("PhoneNumbers").Get<string[]>() ?? [];
+        var phone = string.IsNullOrWhiteSpace(healthOptions.HealthCheckPhone) ? configuredPhones.FirstOrDefault() : healthOptions.HealthCheckPhone;
+        result.Configured = Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(phone);
+        result.Checked = true;
+
+        if (!result.Configured)
+        {
+            result.Status = "degraded";
+            result.Detail = "SMS webhook is enabled but Url or health check phone is missing.";
+            return result;
+        }
+
+        var request = new SmsWebhookRequest
+        {
+            Message = $"EventLogMonitor health check {DateTimeOffset.UtcNow:O}",
+            PhoneNumbers = [phone!],
+            Subject = "EventLogMonitor health check",
+            Rule = "Health check",
+            Machine = Environment.MachineName,
+            Log = "Health",
+            EventId = 0,
+            Provider = "HealthEndpoint",
+            Time = DateTimeOffset.UtcNow.ToString("O")
+        };
+
+        try
+        {
+            using var response = await httpClientFactory.CreateClient().PostAsJsonAsync(uri, request, cancellationToken);
+            result.StatusCode = (int)response.StatusCode;
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            result.Response = string.IsNullOrWhiteSpace(body) ? null : body;
+            result.Healthy = response.IsSuccessStatusCode;
+            result.Status = response.IsSuccessStatusCode ? "healthy" : "unhealthy";
+            result.Detail = response.IsSuccessStatusCode
+                ? "SMS webhook accepted the health check message."
+                : $"SMS webhook returned {(int)response.StatusCode} {response.ReasonPhrase}.";
+
+            if (response.IsSuccessStatusCode)
+            {
+                var providerEnabled = smsProviderOptions.Enabled;
+                result.Detail += providerEnabled
+                    ? " Downstream provider is enabled."
+                    : " Downstream provider is disabled.";
+
+                var providerProbe = await smsProviderSender.SendAsync(request, cancellationToken);
+                result.Response = providerProbe;
+            }
+        }
+        catch (Exception ex)
+        {
+            result.Status = "unhealthy";
+            result.Detail = ex.Message;
+        }
+
+        return result;
+    }
+
+    private static string ComputeOverallStatus(HealthReport report)
+    {
+        var statuses = report.Checks.Select(check => check.Status)
+            .Concat(report.Notifications.Select(check => check.Status))
+            .Append(report.Service.Status)
+            .ToArray();
+
+        if (statuses.Contains("unhealthy", StringComparer.OrdinalIgnoreCase))
+            return "unhealthy";
+        if (statuses.Contains("degraded", StringComparer.OrdinalIgnoreCase))
+            return "degraded";
+        return "healthy";
+    }
+}

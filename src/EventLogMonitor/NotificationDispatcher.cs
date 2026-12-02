@@ -15,19 +15,22 @@ public sealed class NotificationDispatcher
     private readonly SmsWebhookOptions _sms;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<NotificationDispatcher> _logger;
+    private readonly ServiceStatusWriter _serviceStatusWriter;
 
     public NotificationDispatcher(
         IOptions<EmailNotificationOptions> email,
         IOptions<MailWebhookOptions> mailWebhook,
         IOptions<SmsWebhookOptions> sms,
         IHttpClientFactory httpClientFactory,
-        ILogger<NotificationDispatcher> logger)
+        ILogger<NotificationDispatcher> logger,
+        ServiceStatusWriter serviceStatusWriter)
     {
         _email = email.Value;
         _mailWebhook = mailWebhook.Value;
         _sms = sms.Value;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _serviceStatusWriter = serviceStatusWriter;
     }
 
     public async Task<bool> SendAsync(EventRule rule, EventSnapshot item, CancellationToken cancellationToken)
@@ -35,6 +38,7 @@ public sealed class NotificationDispatcher
         var subject = $"[{item.Machine}] {rule.Name}: {item.LogName} Event {item.EventId}";
         var body = BuildMessage(rule, item);
         var sent = false;
+        await _serviceStatusWriter.MarkNotificationAttemptAsync(cancellationToken);
 
         if (rule.NotifyEmail && _email.Enabled)
         {
@@ -42,10 +46,12 @@ public sealed class NotificationDispatcher
             {
                 await SendEmailAsync(subject, body, cancellationToken);
                 sent = true;
+                await _serviceStatusWriter.MarkNotificationSuccessAsync(cancellationToken);
                 _logger.LogInformation("SMTP email notification sent for rule '{RuleName}'.", rule.Name);
             }
             catch (Exception ex)
             {
+                await _serviceStatusWriter.MarkErrorAsync(ex.Message, cancellationToken);
                 _logger.LogError(ex, "Email notification failed for rule '{RuleName}'.", rule.Name);
             }
         }
@@ -56,10 +62,12 @@ public sealed class NotificationDispatcher
             {
                 await SendMailWebhookAsync(subject, body, cancellationToken);
                 sent = true;
+                await _serviceStatusWriter.MarkNotificationSuccessAsync(cancellationToken);
                 _logger.LogInformation("Mail webhook accepted notification for rule '{RuleName}'.", rule.Name);
             }
             catch (Exception ex)
             {
+                await _serviceStatusWriter.MarkErrorAsync(ex.Message, cancellationToken);
                 _logger.LogError(ex, "Mail webhook notification failed for rule '{RuleName}'.", rule.Name);
             }
         }
@@ -70,10 +78,12 @@ public sealed class NotificationDispatcher
             {
                 await SendSmsWebhookAsync(subject, body, rule, item, cancellationToken);
                 sent = true;
+                await _serviceStatusWriter.MarkNotificationSuccessAsync(cancellationToken);
                 _logger.LogInformation("SMS webhook accepted notification for rule '{RuleName}'.", rule.Name);
             }
             catch (Exception ex)
             {
+                await _serviceStatusWriter.MarkErrorAsync(ex.Message, cancellationToken);
                 _logger.LogError(ex, "SMS webhook notification failed for rule '{RuleName}'.", rule.Name);
             }
         }
