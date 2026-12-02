@@ -18,9 +18,9 @@ builder.Services.AddSerilog((services, loggerConfiguration) =>
 builder.Services.Configure<SmsProviderOptions>(builder.Configuration.GetSection("SmsProvider"));
 builder.Services.Configure<GraphOptions>(builder.Configuration.GetSection("Graph"));
 builder.Services.Configure<HealthEndpointOptions>(builder.Configuration.GetSection("Health"));
-builder.Services.AddSingleton<TokenCredential>(services =>
+builder.Services.AddSingleton<Func<TokenCredential>>(_ => () =>
 {
-    var options = services.GetRequiredService<IOptions<GraphOptions>>().Value;
+    var options = builder.Configuration.GetSection("Graph").Get<GraphOptions>() ?? new GraphOptions();
     if (string.IsNullOrWhiteSpace(options.TenantId) ||
         string.IsNullOrWhiteSpace(options.ClientId) ||
         string.IsNullOrWhiteSpace(options.ClientSecret) ||
@@ -28,7 +28,6 @@ builder.Services.AddSingleton<TokenCredential>(services =>
         throw new InvalidOperationException("Graph TenantId, ClientId, ClientSecret and MailboxAddress must be configured.");
     return new ClientSecretCredential(options.TenantId, options.ClientId, options.ClientSecret);
 });
-builder.Services.AddSingleton<Func<TokenCredential>>(services => services.GetRequiredService<TokenCredential>);
 builder.Services.AddSingleton<IGraphEmailSender, GraphEmailSender>();
 builder.Services.AddHttpClient("graph-email", client =>
 {
