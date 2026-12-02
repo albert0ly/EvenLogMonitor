@@ -83,6 +83,69 @@ function Require-IisIpRestrictions([string]$siteName) {
     }
 }
 
+function Ensure-ApplicationPool([string]$poolName) {
+    $created = $false
+    if (Test-Path "IIS:\AppPools\$poolName") {
+        Write-Host "Using existing application pool '$poolName'."
+    } else {
+        New-WebAppPool -Name $poolName | Out-Null
+        $created = $true
+    }
+    Set-ItemProperty "IIS:\AppPools\$poolName" -Name managedRuntimeVersion -Value ''
+    return $created
+}
+
+function Ensure-WebApplication([string]$siteName, [string]$appName, [string]$physicalPath, [string]$poolName) {
+    $existing = Get-WebApplication -Site $siteName -Name $appName
+    if ($existing) {
+        Write-Host "Using existing IIS application '$siteName/$appName'."
+        Set-ItemProperty "IIS:\Sites\$siteName\$appName" -Name physicalPath -Value $physicalPath
+        Set-ItemProperty "IIS:\Sites\$siteName\$appName" -Name applicationPool -Value $poolName
+        return $false
+    }
+    New-WebApplication -Site $siteName -Name $appName -PhysicalPath $physicalPath -ApplicationPool $poolName | Out-Null
+    return $true
+}
+
+function Ensure-Website([string]$siteName, [string]$physicalPath, [string]$poolName, [int]$port) {
+    $existing = Get-Website | Where-Object { $_.Name -eq $siteName }
+    if ($existing) {
+        Write-Host "Using existing IIS site '$siteName'."
+        Set-ItemProperty "IIS:\Sites\$siteName" -Name physicalPath -Value $physicalPath
+        Set-ItemProperty "IIS:\Sites\$siteName" -Name applicationPool -Value $poolName
+        return $false
+    }
+    New-Website -Name $siteName -PhysicalPath $physicalPath -ApplicationPool $poolName -IPAddress '127.0.0.1' -Port $port | Out-Null
+    return $true
+}
+
+function Invoke-SetupRollback($state) {
+    if ($null -eq $state) { return }
+
+    if ($state.ServiceInstalled -and (Get-Service -Name 'EventLogMonitor' -ErrorAction SilentlyContinue)) {
+        try {
+            Stop-Service -Name 'EventLogMonitor' -ErrorAction SilentlyContinue
+        } catch { }
+        sc.exe delete EventLogMonitor | Out-Null
+        Write-Host 'Rolled back Windows service installation.'
+    }
+
+    if ($state.WebApplicationCreated -and $state.SiteName -and $state.AppName) {
+        Remove-WebApplication -Site $state.SiteName -Name $state.AppName
+        Write-Host "Rolled back IIS application '$($state.SiteName)/$($state.AppName)'."
+    }
+
+    if ($state.WebsiteCreated -and $state.SiteName) {
+        Remove-Website -Name $state.SiteName
+        Write-Host "Rolled back IIS site '$($state.SiteName)'."
+    }
+
+    if ($state.AppPoolCreated -and $state.PoolName -and (Test-Path "IIS:\AppPools\$($state.PoolName)")) {
+        Remove-WebAppPool -Name $state.PoolName
+        Write-Host "Rolled back IIS application pool '$($state.PoolName)'."
+    }
+}
+
 function Install-Ollama([string]$model, [string]$endpoint) {
     $uri = $null
     if (-not [uri]::TryCreate($endpoint, [UriKind]::Absolute, [ref]$uri) -or
@@ -93,19 +156,21 @@ function Install-Ollama([string]$model, [string]$endpoint) {
         Write-Host 'AI uses a remote Ollama endpoint; install and pull the model on that host separately.'
         return
     }
-    if (-not (Confirm-Action "Install or use Ollama and download model '$model' (several GB)?")) { return }
     $ollama = Get-Command ollama.exe -ErrorAction SilentlyContinue
     if (-not $ollama) {
+        if (-not (Confirm-Action "Ollama is not installed. Install it and download model '$model' (several GB)?")) { return }
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
             throw 'winget is unavailable. Install Ollama from https://ollama.com/download/windows, then pull the configured model manually.'
         }
         & winget install --id Ollama.Ollama --exact --source winget --accept-package-agreements --accept-source-agreements
         if ($LASTEXITCODE -ne 0) { throw "Ollama installation failed (exit code $LASTEXITCODE)." }
         $path = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-    } else { $path = $ollama.Source }
+    } else {
+        $path = $ollama.Source
+    }
     if (-not (Test-Path $path)) { throw 'Ollama executable not found. Start Ollama and pull the model manually.' }
     $tagsUrl = $endpoint.TrimEnd('/') + '/api/tags'
-    try { $null = Invoke-WebRequest -UseBasicParsing -Uri $tagsUrl -TimeoutSec 3 }
+    try { $tagsResponse = Invoke-WebRequest -UseBasicParsing -Uri $tagsUrl -TimeoutSec 3 }
     catch {
         $app = Join-Path (Split-Path $path) 'ollama app.exe'
         if (-not (Test-Path $app)) { throw 'Ollama is not running and its Windows app was not found. Start it manually and pull the model.' }
@@ -113,12 +178,23 @@ function Install-Ollama([string]$model, [string]$endpoint) {
         $ready = $false
         for ($i = 0; $i -lt 30; $i++) {
             try {
-                $null = Invoke-WebRequest -UseBasicParsing -Uri $tagsUrl -TimeoutSec 2
+                $tagsResponse = Invoke-WebRequest -UseBasicParsing -Uri $tagsUrl -TimeoutSec 2
                 $ready = $true
                 break
             } catch { Start-Sleep -Seconds 1 }
         }
         if (-not $ready) { throw "Ollama did not start at $endpoint. Start it manually and pull the model." }
+    }
+    $tags = $null
+    try { $tags = $tagsResponse.Content | ConvertFrom-Json } catch { }
+    $existingModel = $false
+    if ($tags -and $tags.models) {
+        $existingModel = @($tags.models | Where-Object { $_.name -eq $model -or $_.model -eq $model }).Count -gt 0
+    }
+    if ($existingModel) {
+        if (-not (Confirm-Action "Ollama model '$model' already exists. Re-download or upgrade it?")) { return }
+    } elseif (-not (Confirm-Action "Download Ollama model '$model' (several GB)?")) {
+        return
     }
     $previousHost = $env:OLLAMA_HOST
     try {
@@ -140,6 +216,15 @@ $setupPath = (Resolve-Path $ConfigPath).Path
 $setup = Read-JsonFile $setupPath
 $monitor = Read-JsonFile $monitorConfigPath
 $receiver = Read-JsonFile $receiverConfigPath
+$rollbackState = [pscustomobject]@{
+    PoolName = ''
+    SiteName = ''
+    AppName = ''
+    AppPoolCreated = $false
+    WebsiteCreated = $false
+    WebApplicationCreated = $false
+    ServiceInstalled = $false
+}
 if (-not (Test-Path (Join-Path $package 'EventLogMonitor.exe')) -or
     -not (Test-Path (Join-Path $receiverPath 'web.config'))) {
     throw 'The monitor or IIS receiver publish output is missing. Rebuild the deployment package.'
@@ -189,9 +274,6 @@ if (-not [uri]::TryCreate($setup.Ai.Endpoint, [UriKind]::Absolute, [ref]$aiUri) 
 if ($setup.Ai.TimeoutSeconds -isnot [int] -or $setup.Ai.TimeoutSeconds -le 0) {
     throw 'Ai.TimeoutSeconds must be a positive integer.'
 }
-if (Get-Service -Name 'EventLogMonitor' -ErrorAction SilentlyContinue) {
-    throw 'Service EventLogMonitor already exists. This installer does not overwrite existing installations.'
-}
 
 Write-Host 'The webhook receiver has no authentication. Setup restricts it to addresses on this computer.'
 Write-Host '1. Create a dedicated IIS site on 127.0.0.1:5161'
@@ -201,12 +283,8 @@ if ($choice -notin @('1', '2')) { throw 'Invalid IIS site choice.' }
 Install-Prerequisites
 
 $poolName = 'EventLogMonitorReceiver'
-if (Test-Path "IIS:\AppPools\$poolName") {
-    throw "Application pool '$poolName' already exists. This installer does not overwrite it."
-}
 if ($choice -eq '1') {
     $siteName = 'EventLogMonitorReceiver'
-    if (Get-Website | Where-Object { $_.Name -eq $siteName }) { throw "IIS site '$siteName' already exists." }
     $port = 5161
     foreach ($site in Get-Website) {
         foreach ($binding in $site.bindings.Collection) {
@@ -265,13 +343,15 @@ if ($choice -eq '1') {
         Where-Object { $_.Address.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork } |
         ForEach-Object { $_.Address.ToString() })
     $localAddresses = @($localAddresses + '127.0.0.1' | Sort-Object -Unique)
-    try { $resolved = @([System.Net.Dns]::GetHostAddresses($endpoint.HostName)) }
-    catch { throw "Cannot resolve '$($endpoint.HostName)' on this computer: $($_.Exception.Message)" }
-    Assert-ReceiverBindingLocal $endpoint $localAddresses $resolved
     $appName = 'EventLogMonitorReceiver'
-    if (Get-WebApplication -Site $siteName -Name $appName) { throw "IIS application '$appName' already exists." }
     $baseUrl = $endpoint.Url
-    Write-Host 'The receiver application will allow requests only from this computer''s IPv4 addresses; site bindings and existing applications will not be modified.'
+    if ($endpoint.Address -eq '*') {
+        $restrictionAddresses = $localAddresses
+        Write-Host 'The selected IIS binding listens on all local IPv4 addresses. The receiver application will be restricted to this computer''s IPv4 addresses only; site bindings and existing applications will not be modified.'
+    } else {
+        $restrictionAddresses = @($endpoint.Address)
+        Write-Host "The receiver application will be restricted to the IIS binding address $($endpoint.Address) only; site bindings and existing applications will not be modified."
+    }
     if ($selectedBinding.protocol -eq 'https') {
         Write-Host 'HTTPS requires a valid certificate for this host trusted by the local machine and the monitor service account.'
     }
@@ -281,36 +361,49 @@ if ($choice -eq '1') {
 Write-Host "The monitor and receiver will use $baseUrl. Setup will update their published configuration."
 if (-not (Confirm-Action 'Proceed with installation?')) { throw 'Installation cancelled; no application configuration was changed.' }
 
-Merge-Settings $monitor $setup.Monitor
-Merge-Settings $receiver $setup.Receiver
-$monitor.Notifications.SmsWebhook.Url = "$baseUrl/api/sms/webhook"
-$monitor.Notifications.MailWebhook.Url = "$baseUrl/api/email/simplesend"
-if ($choice -eq '2') {
-    Set-ReceiverLoopbackRestriction (Join-Path $receiverPath 'web.config') $localAddresses
-}
+$rollbackState.PoolName = $poolName
+$rollbackState.SiteName = $siteName
+if ($choice -eq '2') { $rollbackState.AppName = $appName }
 
-New-WebAppPool -Name $poolName | Out-Null
-Set-ItemProperty "IIS:\AppPools\$poolName" -Name managedRuntimeVersion -Value ''
-Grant-DirectoryRead $receiverPath "IIS AppPool\$poolName"
-Protect-ConfigFile $setupPath
-Protect-ConfigFile $monitorConfigPath
-Protect-ConfigFile $receiverConfigPath "IIS AppPool\$poolName"
-Write-JsonFile $monitorConfigPath $monitor
-Write-JsonFile $receiverConfigPath $receiver
-Write-JsonFile (Join-Path $package 'ai-settings.json') $setup.Ai
-
-if ($choice -eq '1') {
-    New-Website -Name $siteName -PhysicalPath $receiverPath -ApplicationPool $poolName -IPAddress '127.0.0.1' -Port $port | Out-Null
-} else {
-    New-WebApplication -Site $siteName -Name $appName -PhysicalPath $receiverPath -ApplicationPool $poolName | Out-Null
-}
 try {
-    $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/" -TimeoutSec 30
-    if ($response.StatusCode -ne 200) { throw "Receiver returned HTTP $($response.StatusCode)." }
+    Merge-Settings $monitor $setup.Monitor
+    Merge-Settings $receiver $setup.Receiver
+    $monitor.Notifications.SmsWebhook.Url = "$baseUrl/api/sms/webhook"
+    $monitor.Notifications.MailWebhook.Url = "$baseUrl/api/email/simplesend"
+    if ($choice -eq '2') {
+        Set-ReceiverLoopbackRestriction (Join-Path $receiverPath 'web.config') $restrictionAddresses
+    }
+
+    $rollbackState.AppPoolCreated = Ensure-ApplicationPool $poolName
+    Grant-DirectoryRead $receiverPath "IIS AppPool\$poolName"
+    Protect-ConfigFile $setupPath
+    Protect-ConfigFile $monitorConfigPath
+    Protect-ConfigFile $receiverConfigPath "IIS AppPool\$poolName"
+    Write-JsonFile $monitorConfigPath $monitor
+    Write-JsonFile $receiverConfigPath $receiver
+    Write-JsonFile (Join-Path $package 'ai-settings.json') $setup.Ai
+
+    if ($choice -eq '1') {
+        $rollbackState.WebsiteCreated = Ensure-Website $siteName $receiverPath $poolName $port
+    } else {
+        $rollbackState.WebApplicationCreated = Ensure-WebApplication $siteName $appName $receiverPath $poolName
+    }
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/" -TimeoutSec 30
+        if ($response.StatusCode -ne 200) { throw "Receiver returned HTTP $($response.StatusCode)." }
+    } catch {
+        throw "IIS receiver health check failed at $baseUrl. Inspect the IIS application and logs; setup did not install the monitor service. Details: $($_.Exception.Message)"
+    }
+    if (Get-Service -Name 'EventLogMonitor' -ErrorAction SilentlyContinue) {
+        Write-Host 'Service EventLogMonitor already exists. Reusing existing service installation.'
+    } else {
+        & (Join-Path $PSScriptRoot 'install.ps1') -PublishDirectory $package
+        $rollbackState.ServiceInstalled = $true
+    }
+    Write-Host 'Monitor service and IIS receiver are installed. Run the configurator manually.'
+    Write-Host 'The setup file and both application settings files contain plaintext secrets; protect any copies.'
+    Install-Ollama $setup.Ai.Model $setup.Ai.Endpoint
 } catch {
-    throw "IIS receiver health check failed at $baseUrl. Inspect the IIS application and logs; setup did not install the monitor service. Details: $($_.Exception.Message)"
+    Invoke-SetupRollback $rollbackState
+    throw
 }
-& (Join-Path $PSScriptRoot 'install.ps1') -PublishDirectory $package
-Write-Host 'Monitor service and IIS receiver are installed. Run the configurator manually.'
-Write-Host 'The setup file and both application settings files contain plaintext secrets; protect any copies.'
-Install-Ollama $setup.Ai.Model $setup.Ai.Endpoint
