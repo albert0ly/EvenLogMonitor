@@ -49,7 +49,8 @@ public static class HealthEndpointMapper
             {
                 Name = "eventlogmonitor-service",
                 Status = report.Service.Status,
-                Detail = service.detail
+                Detail = service.detail,
+                Remediation = serviceHealthy ? null : "Verify the Windows service exists, is installed, and can start under its configured account."
             });
 
             if (mode == "full")
@@ -79,7 +80,8 @@ public static class HealthEndpointMapper
             {
                 Name = "service-status-snapshot",
                 Status = "degraded",
-                Detail = "Service status snapshot file was not found."
+                Detail = "Service status snapshot file was not found.",
+                Remediation = "Start the Windows service and verify it can write to the configured service status path."
             });
             return;
         }
@@ -89,7 +91,8 @@ public static class HealthEndpointMapper
         {
             Name = "enabled-rules",
             Status = snapshot.EnabledRuleCount > 0 ? "healthy" : "degraded",
-            Detail = $"Enabled rules: {snapshot.EnabledRuleCount}."
+            Detail = $"Enabled rules: {snapshot.EnabledRuleCount}.",
+            Remediation = snapshot.EnabledRuleCount > 0 ? null : "Enable at least one monitoring rule in the service configuration."
         });
 
         report.Checks.Add(new HealthCheckResultItem
@@ -98,7 +101,8 @@ public static class HealthEndpointMapper
             Status = snapshot.Logs.Length > 0 ? "healthy" : "degraded",
             Detail = snapshot.Logs.Length > 0
                 ? $"Logs: {string.Join(", ", snapshot.Logs)}"
-                : "No logs are configured."
+                : "No logs are configured.",
+            Remediation = snapshot.Logs.Length > 0 ? null : "Configure one or more Windows Event Logs for the monitor to subscribe to."
         });
 
         AddAgeCheck(report, "service-heartbeat", snapshot.LastStatusUpdatedAtUtc, options.HeartbeatMaxAgeMinutes, now,
@@ -132,7 +136,8 @@ public static class HealthEndpointMapper
             {
                 Name = "service-last-error",
                 Status = "degraded",
-                Detail = snapshot.LastError
+                Detail = snapshot.LastError,
+                Remediation = "Review the service logs and fix the last recorded processing or delivery error."
             });
         }
     }
@@ -155,7 +160,8 @@ public static class HealthEndpointMapper
             {
                 Name = name,
                 Status = "degraded",
-                Detail = "No timestamp has been recorded yet."
+                Detail = "No timestamp has been recorded yet.",
+                Remediation = GetRemediation(name)
             });
             return;
         }
@@ -168,9 +174,18 @@ public static class HealthEndpointMapper
             Status = status,
             Detail = status == "healthy"
                 ? $"{healthyMessage} Last value: {value:O}; age: {age.TotalMinutes:F1} minutes."
-                : $"{staleMessage} Last value: {value:O}; age: {age.TotalMinutes:F1} minutes; threshold: {maxAgeMinutes} minutes."
+                : $"{staleMessage} Last value: {value:O}; age: {age.TotalMinutes:F1} minutes; threshold: {maxAgeMinutes} minutes.",
+            Remediation = status == "healthy" ? null : GetRemediation(name)
         });
     }
+
+    private static string? GetRemediation(string name) => name switch
+    {
+        "service-heartbeat" => "Check whether the Windows service is hung, blocked on Event Log access, or unable to update its status file.",
+        "last-event-processed" => "Confirm new Windows events are arriving and that at least one enabled rule can process them.",
+        "last-notification-success" => "Verify notification credentials, webhook URLs, and downstream provider availability.",
+        _ => null
+    };
 
     private static async Task<ServiceStatusSnapshot?> GetServiceStatusAsync(string path, CancellationToken cancellationToken)
     {
@@ -208,6 +223,7 @@ public static class HealthEndpointMapper
             result.Status = "disabled";
             result.Healthy = true;
             result.Detail = "SMTP notification channel is disabled.";
+            result.Response = new { remediation = "Enable Notifications:Email only if SMTP delivery is required." };
             return result;
         }
 
@@ -224,6 +240,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "degraded";
             result.Detail = "SMTP is enabled but SmtpHost, From, or health check recipient is missing.";
+            result.Response = new { remediation = "Set Notifications:Email:SmtpHost, From, and Health:HealthCheckEmail (or a default To recipient)." };
             return result;
         }
 
@@ -251,6 +268,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "unhealthy";
             result.Detail = ex.Message;
+            result.Response = new { remediation = "Verify SMTP connectivity, TLS mode, credentials, and recipient configuration." };
         }
 
         return result;
@@ -297,6 +315,7 @@ public static class HealthEndpointMapper
             result.Status = "disabled";
             result.Healthy = true;
             result.Detail = "Mail webhook channel is disabled.";
+            result.Response = new { remediation = "Enable Notifications:MailWebhook only when Graph-based mail delivery is needed." };
             return result;
         }
 
@@ -310,6 +329,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "degraded";
             result.Detail = "Mail webhook is enabled but Url or health check recipient is missing.";
+            result.Response = new { remediation = "Set Notifications:MailWebhook:Url and Health:HealthCheckEmail (or a default MailWebhook recipient)." };
             return result;
         }
 
@@ -337,6 +357,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "unhealthy";
             result.Detail = ex.Message;
+            result.Response = new { remediation = "Verify webhook reachability, Graph credentials, and receiver application settings." };
         }
 
         return result;
@@ -394,6 +415,7 @@ public static class HealthEndpointMapper
             result.Status = "disabled";
             result.Healthy = true;
             result.Detail = "SMS webhook channel is disabled.";
+            result.Response = new { remediation = "Enable Notifications:SmsWebhook only when SMS delivery is required." };
             return result;
         }
 
@@ -407,6 +429,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "degraded";
             result.Detail = "SMS webhook is enabled but Url or health check phone is missing.";
+            result.Response = new { remediation = "Set Notifications:SmsWebhook:Url and Health:HealthCheckPhone (or a default phone number)." };
             return result;
         }
 
@@ -450,6 +473,7 @@ public static class HealthEndpointMapper
         {
             result.Status = "unhealthy";
             result.Detail = ex.Message;
+            result.Response = new { remediation = "Verify SMS webhook reachability, provider credentials, and downstream SMS provider availability." };
         }
 
         return result;

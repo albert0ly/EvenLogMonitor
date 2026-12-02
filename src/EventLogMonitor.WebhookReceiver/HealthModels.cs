@@ -81,4 +81,5 @@ public sealed class HealthCheckResultItem
     public string Name { get; set; } = string.Empty;
     public string Status { get; set; } = "unknown";
     public string? Detail { get; set; }
+    public string? Remediation { get; set; }
 }
