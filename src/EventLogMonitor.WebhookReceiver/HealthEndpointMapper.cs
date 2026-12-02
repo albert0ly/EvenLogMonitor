@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Mail;
+using System.Net.Security;
 using System.ServiceProcess;
 using System.Text.Json;
 using Azure.Core;
@@ -212,8 +214,10 @@ public static class HealthEndpointMapper
         var host = configuration["SmtpHost"];
         var from = configuration["From"];
         var recipients = configuration.GetSection("To").Get<string[]>() ?? [];
-        var healthRecipient = healthOptions.HealthCheckEmail;
-        result.Configured = !string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(from) && (!string.IsNullOrWhiteSpace(healthRecipient) || recipients.Length > 0);
+        var healthRecipient = string.IsNullOrWhiteSpace(healthOptions.HealthCheckEmail)
+            ? recipients.FirstOrDefault()
+            : healthOptions.HealthCheckEmail;
+        result.Configured = !string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(healthRecipient);
         result.Checked = true;
 
         if (!result.Configured)
@@ -225,13 +229,23 @@ public static class HealthEndpointMapper
 
         try
         {
+            var port = configuration.GetValue("SmtpPort", 587);
             using var client = new System.Net.Sockets.TcpClient();
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectCts.CancelAfter(TimeSpan.FromSeconds(5));
-            await client.ConnectAsync(host!, configuration.GetValue("SmtpPort", 587), connectCts.Token);
+            await client.ConnectAsync(host!, port, connectCts.Token);
+
+            var enableSsl = configuration.GetValue("EnableSsl", true);
+            if (port == 465)
+            {
+                using var sslStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false, static (_, _, _, _) => true);
+                await sslStream.AuthenticateAsClientAsync(host!);
+            }
+
+            await SendSmtpHealthMessageAsync(configuration, from!, healthRecipient!, cancellationToken);
             result.Healthy = true;
             result.Status = "healthy";
-            result.Detail = $"SMTP server {host}:{configuration.GetValue("SmtpPort", 587)} accepted a TCP connection.";
+            result.Detail = $"SMTP health email sent to {healthRecipient} via {host}:{port}.";
         }
         catch (Exception ex)
         {
@@ -240,6 +254,31 @@ public static class HealthEndpointMapper
         }
 
         return result;
+    }
+
+    private static async Task SendSmtpHealthMessageAsync(IConfiguration configuration, string from, string to, CancellationToken cancellationToken)
+    {
+        using var mail = new MailMessage
+        {
+            From = new MailAddress(from),
+            Subject = $"EventLogMonitor SMTP health check {DateTimeOffset.UtcNow:O}",
+            Body = "This is an automated SMTP health check message.",
+            IsBodyHtml = false
+        };
+        mail.To.Add(to);
+
+        using var client = new SmtpClient(configuration["SmtpHost"], configuration.GetValue("SmtpPort", 587))
+        {
+            EnableSsl = configuration.GetValue("EnableSsl", true),
+            DeliveryMethod = SmtpDeliveryMethod.Network,
+            UseDefaultCredentials = false
+        };
+
+        var userName = configuration["UserName"];
+        if (!string.IsNullOrWhiteSpace(userName))
+            client.Credentials = new NetworkCredential(userName, configuration["Password"]);
+
+        await client.SendMailAsync(mail, cancellationToken);
     }
 
     private static async Task<ChannelHealthResult> CheckMailWebhookAsync(
