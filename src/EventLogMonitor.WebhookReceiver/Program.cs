@@ -2,8 +2,18 @@ using EventLogMonitor.WebhookReceiver;
 using Azure.Core;
 using Azure.Identity;
 using Microsoft.Extensions.Options;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.Configure<FileLoggingOptions>(builder.Configuration.GetSection("Logging:File"));
+builder.Services.AddSerilog((services, loggerConfiguration) =>
+{
+    loggerConfiguration
+        .ApplySharedDefaults(builder.Configuration)
+        .WriteConfiguredFile(builder.Configuration, "Logging:File")
+        .WriteTo.Console(restrictedToMinimumLevel: Serilog.Events.LogEventLevel.Information);
+});
 
 builder.Services.Configure<SmsProviderOptions>(builder.Configuration.GetSection("SmsProvider"));
 builder.Services.Configure<GraphOptions>(builder.Configuration.GetSection("Graph"));
@@ -56,4 +66,9 @@ app.MapPost("/api/sms/webhook", async (SmsWebhookRequest request, SmsProviderSen
 
 app.Run();
 
-public partial class Program;
+namespace EventLogMonitor.WebhookReceiver
+{
+    public partial class WebhookReceiverProgram
+    {
+    }
+}

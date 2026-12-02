@@ -11,7 +11,8 @@ A small .NET 10 Windows Service that watches local Windows Event Logs and sends 
 - Sends plain-text email through SMTP or a Microsoft Graph email webhook.
 - Can call an HTTP/HTTPS SMS-provider webhook with a configurable JSON body and headers.
 - Supports per-rule cooldowns to reduce repeated notifications.
-- Writes service diagnostics to the Windows Application Event Log, source `EventLogMonitor`.
+- Writes structured diagnostics with configurable levels to rolling text log files for the service, configurator, and webhook receiver.
+- Writes service diagnostics to the Windows Application Event Log, source `EventLogMonitor`, when enabled.
 - Starts automatically with Windows when installed as a service.
 
 Each server runs its own copy. For 2–10 servers, install it on each machine and use the same notification configuration. Notifications identify the originating computer. This version does not provide a central dashboard or central event collector.
@@ -24,7 +25,7 @@ Each server runs its own copy. For 2–10 servers, install it on each machine an
 
 ## Configure
 
-Edit `src\EventLogMonitor\appsettings.json` before publishing, or edit `appsettings.json` in the published folder after publishing.
+Edit `src\EventLogMonitor\appsettings.json` before publishing, or edit `appsettings.json` in the published folder after publishing. Logging is configured under `Logging`; the default text log path is `C:\ProgramData\EventLogMonitor\Logs\` and can be changed per application.
 
 ### Logs to watch
 

@@ -64,8 +64,8 @@ public sealed class HealthEndpointTests
         }
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(string? snapshotPath = null) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private static WebApplicationFactory<EventLogMonitor.WebhookReceiver.WebhookReceiverProgram> CreateFactory(string? snapshotPath = null) =>
+        new WebApplicationFactory<EventLogMonitor.WebhookReceiver.WebhookReceiverProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseContentRoot(Path.GetFullPath(@"..\..\..\..\..\src\EventLogMonitor.WebhookReceiver", AppContext.BaseDirectory));
             builder.ConfigureServices(services =>

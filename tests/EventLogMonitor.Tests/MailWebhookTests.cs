@@ -270,8 +270,8 @@ public sealed class MailWebhookTests
         Assert.True(endpoint.GetProperty("responses").TryGetProperty("202", out _));
     }
 
-    private static WebApplicationFactory<Program> CreateFactory(CapturingHandler graph) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private static WebApplicationFactory<EventLogMonitor.WebhookReceiver.WebhookReceiverProgram> CreateFactory(CapturingHandler graph) =>
+        new WebApplicationFactory<EventLogMonitor.WebhookReceiver.WebhookReceiverProgram>().WithWebHostBuilder(builder =>
         {
             builder.UseContentRoot(Path.GetFullPath(@"..\..\..\..\..\src\EventLogMonitor.WebhookReceiver", AppContext.BaseDirectory));
             builder.ConfigureServices(services =>

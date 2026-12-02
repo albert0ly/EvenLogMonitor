@@ -1,7 +1,7 @@
 using EventLogMonitor;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
+using Serilog;
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -9,10 +9,15 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     ContentRootPath = AppContext.BaseDirectory
 });
 
-builder.Logging.AddEventLog(settings =>
+builder.Services.Configure<FileLoggingOptions>(builder.Configuration.GetSection("Logging:File"));
+builder.Services.Configure<EventLogSinkOptions>(builder.Configuration.GetSection("Logging:EventLog"));
+
+builder.Services.AddSerilog((services, loggerConfiguration) =>
 {
-    settings.LogName = "Application";
-    settings.SourceName = "EventLogMonitor";
+    loggerConfiguration
+        .ApplySharedDefaults(builder.Configuration)
+        .WriteConfiguredFile(builder.Configuration, "Logging:File")
+        .WriteConfiguredEventLog(builder.Configuration, "Logging:EventLog");
 });
 
 builder.Services.AddWindowsService(options =>
@@ -40,3 +45,10 @@ builder.Services.AddHostedService<IisWorkerProcessMap>(sp => sp.GetRequiredServi
 builder.Services.AddHostedService<EventLogMonitorWorker>();
 
 await builder.Build().RunAsync();
+
+namespace EventLogMonitor
+{
+    public partial class MonitorProgram
+    {
+    }
+}

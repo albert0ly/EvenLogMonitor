@@ -34,6 +34,7 @@ if (-not (Test-Path $setupPath)) {
             else { Merge-Settings $receiver $overrides }
         }
     }
+    $sample.Monitor.Logging = $monitor.Logging
     $sample.Monitor.Notifications = $monitor.Notifications
     $sample.Receiver.SmsProvider = $receiver.SmsProvider
     $sample.Receiver.Graph = $receiver.Graph

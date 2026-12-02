@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using EventLogMonitor;
 using EventLogMonitor.Configurator.Ai;
+using Microsoft.Extensions.Logging;
 
 namespace EventLogMonitor.Configurator;
 
@@ -63,6 +64,7 @@ public sealed class MainForm : Form
     private readonly Button _draftButton = new() { Text = "Open AI chat", Dock = DockStyle.Fill };
     private readonly Button _aiSettingsButton = new() { Text = "AI settings…", Dock = DockStyle.Fill };
     private readonly AiSettings _aiSettings = AiSettings.Load();
+    private readonly ILogger<MainForm> _logger;
     private string? _loadedConfigPath;
 
     private readonly List<EventRule> _rules = [];
@@ -76,8 +78,9 @@ public sealed class MainForm : Form
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
-    public MainForm(string? configPath)
+    public MainForm(string? configPath, ILogger<MainForm> logger)
     {
+        _logger = logger;
         _initialConfigPath = configPath;
         Text = "Event Log Monitor – Rule Builder";
         StartPosition = FormStartPosition.CenterScreen;
@@ -363,6 +366,7 @@ public sealed class MainForm : Form
 
     private void LoadConfiguration(string path)
     {
+        _logger.LogInformation("Loading configuration from {ConfigPath}.", path);
         if (HasUnsavedChanges() && !ConfirmDiscardChanges()) return;
         try
         {
@@ -577,6 +581,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not save the current rule from the editor.");
             MessageBox.Show(this, ex.Message, "Invalid rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
@@ -631,6 +636,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Failed to create a matching test event for rule {RuleName}.", _rules[_selectedRuleIndex].Name);
             SetStatus("Could not create a matching test event.");
             MessageBox.Show(this, ex.Message, "Test event rejected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -710,6 +716,7 @@ public sealed class MainForm : Form
             monitor["Rules"] = JsonSerializer.SerializeToNode(_rules, JsonOptions);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, root.ToJsonString(JsonOptions));
+            _logger.LogInformation("Saved configuration to {ConfigPath} with {RuleCount} rule(s).", path, _rules.Count);
             _configPath.Text = path;
             _loadedConfigPath = path;
             _configurationDirty = false;

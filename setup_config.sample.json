@@ -1,5 +1,28 @@
 {
   "Monitor": {
+    "Logging": {
+      "EventLog": {
+        "Enabled": true,
+        "LogName": "Application",
+        "SourceName": "EventLogMonitor",
+        "RestrictedToMinimumLevel": "Information"
+      },
+      "File": {
+        "Enabled": true,
+        "Path": "C:\\ProgramData\\EventLogMonitor\\Logs\\eventlogmonitor-.log",
+        "RollingInterval": "Day",
+        "RollOnFileSizeLimit": true,
+        "FileSizeLimitBytes": 10485760,
+        "RetainedFileCountLimit": 14,
+        "Shared": false,
+        "OutputTemplate": "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"
+      },
+      "LogLevel": {
+        "Default": "Information",
+        "Microsoft": "Warning",
+        "System": "Warning"
+      }
+    },
     "Notifications": {
       "Email": {
         "Enabled": false,
@@ -30,9 +53,21 @@
   },
   "Receiver": {
     "Logging": {
+      "File": {
+        "Enabled": true,
+        "Path": "C:\\ProgramData\\EventLogMonitor\\Logs\\webhookreceiver-.log",
+        "RollingInterval": "Day",
+        "RollOnFileSizeLimit": true,
+        "FileSizeLimitBytes": 10485760,
+        "RetainedFileCountLimit": 14,
+        "Shared": false,
+        "OutputTemplate": "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"
+      },
       "LogLevel": {
         "Default": "Information",
-        "Microsoft.AspNetCore": "Warning"
+        "Microsoft": "Warning",
+        "Microsoft.AspNetCore": "Warning",
+        "System": "Warning"
       }
     },
     "SmsProvider": {
@@ -54,6 +89,25 @@
       "ClientId": "<client-id>",
       "ClientSecret": "<client-secret>",
       "MailboxAddress": "sender@example.com"
+    }
+  },
+  "Configurator": {
+    "Logging": {
+      "File": {
+        "Enabled": true,
+        "Path": "C:\\ProgramData\\EventLogMonitor\\Logs\\configurator-.log",
+        "RollingInterval": "Day",
+        "RollOnFileSizeLimit": true,
+        "FileSizeLimitBytes": 10485760,
+        "RetainedFileCountLimit": 14,
+        "Shared": false,
+        "OutputTemplate": "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"
+      },
+      "LogLevel": {
+        "Default": "Information",
+        "Microsoft": "Warning",
+        "System": "Warning"
+      }
     }
   },
   "Ai": {
