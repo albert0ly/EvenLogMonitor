@@ -1,0 +1,64 @@
+{
+  "Monitor": {
+    "Notifications": {
+      "Email": {
+        "Enabled": false,
+        "SmtpHost": "smtp.example.com",
+        "SmtpPort": 587,
+        "EnableSsl": true,
+        "UserName": "",
+        "Password": "",
+        "From": "sender@example.com",
+        "To": [ "recipient@example.com" ]
+      },
+      "MailWebhook": {
+        "Enabled": true,
+        "Url": "http://127.0.0.1:5161/api/email/simplesend",
+        "To": [ "recipient@example.com" ],
+        "Headers": {}
+      },
+      "SmsWebhook": {
+        "Enabled": true,
+        "Url": "http://127.0.0.1:5161/api/sms/webhook",
+        "Method": "POST",
+        "ContentType": "application/json",
+        "PhoneNumbers": [ "+10000000000" ],
+        "BodyTemplate": "{\"message\":{{message}},\"phoneNumbers\":{{phoneNumbersJson}},\"subject\":{{subject}},\"rule\":{{rule}},\"machine\":{{machine}},\"log\":{{log}},\"eventId\":{{eventId}},\"provider\":{{provider}},\"time\":{{time}}}",
+        "Headers": {}
+      }
+    }
+  },
+  "Receiver": {
+    "Logging": {
+      "LogLevel": {
+        "Default": "Information",
+        "Microsoft.AspNetCore": "Warning"
+      }
+    },
+    "SmsProvider": {
+      "Enabled": true,
+      "Url": "https://api.inforu.co.il/SendMessageXml.ashx",
+      "ProxyHost": "",
+      "ProxyPort": 0,
+      "Inforu": {
+        "User": {
+          "Username": "<inforu-username>",
+          "ApiToken": "<inforu-api-token>"
+        },
+        "Content": { "Type": "sms", "Message": "{0}" },
+        "Settings": { "Sender": "<sms-sender>" }
+      }
+    },
+    "Graph": {
+      "TenantId": "<tenant-id>",
+      "ClientId": "<client-id>",
+      "ClientSecret": "<client-secret>",
+      "MailboxAddress": "sender@example.com"
+    }
+  },
+  "Ai": {
+    "Endpoint": "http://localhost:11434",
+    "Model": "qwen2.5:7b",
+    "TimeoutSeconds": 180
+  }
+}

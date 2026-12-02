@@ -2,7 +2,7 @@
 
 A small .NET 10 Windows Service that watches local Windows Event Logs and sends notifications when an event matches a configured rule. It is intended for a small number of Windows servers and does not require a central monitoring server, database, Docker, or Linux.
 
-**ZIP contents:** source code and PowerShell build/install scripts (not precompiled EXEs). Run `scripts\publish.ps1` on a Windows build computer with the .NET 10 SDK to produce self-contained Windows executables for the service and rule-builder GUI.
+**ZIP contents:** source code and PowerShell build/install scripts (not precompiled EXEs). Run `scripts\publish.ps1` on a Windows build computer with the .NET 10 SDK to produce a self-contained deployment package containing the service, rule-builder GUI, and IIS webhook receiver.
 
 ## What it does
 
@@ -99,7 +99,7 @@ or a secure secret store for deployed services.
 
 #### Microsoft Graph mail webhook
 
-Run `EventLogMonitor.WebhookReceiver` separately; the normal publish script publishes the monitor and configurator, not this receiver. Configure the monitor:
+The deployment package includes `EventLogMonitor.WebhookReceiver`, which the setup script hosts separately in IIS. Configure the monitor:
 
 ```json
 "MailWebhook": {
@@ -147,30 +147,50 @@ Add the authentication header required by your SMS provider in `Headers`. Check 
 
 ## Build and install
 
-1. Install the .NET 10 SDK on a build machine.
-2. Edit the configuration in `src\EventLogMonitor\appsettings.json`.
-3. Open PowerShell in the project folder and run:
+1. Install the .NET 10 SDK on a Windows x64 build machine. From the project folder run:
 
 ```powershell
 .\scripts\publish.ps1
 ```
 
-4. Review `publish\appsettings.json` and add credentials there, or set machine environment variables.
-5. From an elevated PowerShell window, run:
+If the execution policy blocks local scripts, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish.ps1` after reviewing the script.
+
+The script publishes all three applications into `publish`. On its first run it creates an ignored `setup_config.json` in the repository root using the monitor and receiver's base settings overlaid by their local `appsettings.Development.json` files, and copies it into the package. Existing `setup_config.json` is reused, not overwritten. If a development file is missing, review and fill in the missing values yourself. `setup_config.sample.json` contains examples and placeholders only.
+
+Publishing deletes and recreates the entire `publish` directory, including any configuration changes made inside it. The separate root `setup_config.json` is reused and copied into the new package.
+
+2. Copy the complete `publish` folder securely to the test computer, for example to `C:\EventLogMonitor`. Protect the copy: **`setup_config.json` contains plaintext secrets** and file permissions may not survive copying. The published output is self-contained, so it does not require the SDK on the target.
+
+3. Edit `C:\EventLogMonitor\setup_config.json` on the test computer. Review the phone numbers, email recipients, SMTP settings, Inforu credentials and Graph credentials. Disable any notification channel you do not want to use. The receiver's Inforu and Graph settings are independent; both sets of credentials are needed when both channels are enabled. Graph also requires an Entra application with the appropriate `Mail.Send` application permission and administrator consent.
+
+4. On the test computer, double-click `setup.cmd` in the package folder and approve the Windows administrator prompt. It opens an elevated PowerShell window and runs setup. Alternatively, open PowerShell **as Administrator** and run:
 
 ```powershell
-.\scripts\install.ps1 -PublishDirectory .\publish
+cd C:\EventLogMonitor
+.\setup.ps1
 ```
 
-The service is installed as `EventLogMonitor` and runs as LocalSystem by default. LocalSystem normally has the permissions needed to read the local Security log. If you change the service account, grant it read access to every monitored log; Security log access needs particular care.
+If the local PowerShell execution policy blocks local scripts, use a process-scoped policy after reviewing them: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1`.
 
-To uninstall:
+The script checks IIS and the .NET 10 ASP.NET Core runtime/IIS module, asks before installing missing prerequisites, and may require a restart and another run. Automatic Hosting Bundle installation uses `winget`; without it, install the .NET 10 Hosting Bundle manually after IIS. It asks whether to create a dedicated IIS site on `127.0.0.1:5161` or use an existing site. If there is one existing site, it selects it automatically; otherwise it lists the sites for selection. It creates a new application under the selected site without deleting or modifying existing applications or site bindings.
+
+For an existing site, setup lists its HTTP and HTTPS bindings and asks which to use when more than one exists. It builds both webhook URLs from the chosen protocol, port, host name and application path. A wildcard HTTP binding without a host name uses `127.0.0.1`; an HTTPS binding without a host name prompts for a certificate-matching local host name or IP. HTTPS requires a valid certificate trusted by both the installer and the monitor's service account. Setup checks that the chosen host resolves only to local IPv4 addresses covered by the binding; IPv6-only or mixed IPv4/IPv6 DNS results are not supported. DNS must remain local after installation.
+
+Setup adds an IIS IP restriction to the receiver application allowing this computer's IPv4 addresses, and asks to install IIS IP and Domain Restrictions if needed. If IIS locks this configuration section, an administrator must permit it for the receiver application; setup will fail its health check rather than removing the restriction. On a shared site this restriction does not authenticate callers, and local addresses can be affected by proxies or network configuration. Use appropriate firewall and proxy controls.
+
+The receiver has no authentication. Local-address restrictions do not prevent other local users from calling it; a local reverse proxy could also forward remote requests to it. Do not expose the receiver through a proxy or externally without adding authentication and HTTPS. The installer restricts access to the setup and application configuration files to the installing account, local administrators, SYSTEM, and, for the receiver configuration, its IIS application pool identity. The secrets are **not encrypted**. Run the configurator with an account that can access the monitor configuration.
+
+The script verifies the receiver responds, then installs and starts the `EventLogMonitor` service as LocalSystem. It asks separately whether to install Ollama and pull the configured Qwen model. That download is several gigabytes and needs internet access and `winget` if Ollama is not installed. Ollama is user-scoped on Windows: start it for the user running the configurator. For a remote AI endpoint, install the model on the remote host separately. The configurator itself runs manually. Setup stops rather than replacing an existing service, site, application or application pool. If setup fails after creating IIS resources, inspect and remove only the resources created by that attempt before retrying.
+
+Use the configurator to adjust rules for the test computer, save, then restart the service. LocalSystem normally has permission to read the local Security log. If you change the service account, grant it read access to every monitored log; Security log access needs particular care.
+
+To remove the monitor service from the package directory:
 
 ```powershell
 .\scripts\uninstall.ps1
 ```
 
-Uninstalling removes the Windows service but leaves the published files and configuration in place.
+Uninstalling removes the Windows service but leaves the IIS site/application, application pool, published files and configuration in place.
 
 ## Service management
 
