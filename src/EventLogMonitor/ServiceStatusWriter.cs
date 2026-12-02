@@ -74,6 +74,24 @@ public sealed class ServiceStatusWriter
         snapshot.Status = "Stopped";
     }, cancellationToken);
 
+    public Task UpdateWatcherStatesAsync(IReadOnlyList<WatcherLogState> watcherStates, CancellationToken cancellationToken) => WriteAsync(snapshot =>
+    {
+        snapshot.WatcherStates = watcherStates
+            .Select(state => new WatcherStateSnapshot
+            {
+                LogName = state.LogName,
+                Subscribed = state.Subscribed,
+                ConsecutiveFailures = state.ConsecutiveFailures,
+                LastSubscribeAttemptAtUtc = state.LastSubscribeAttemptAtUtc,
+                LastEventReceivedAtUtc = state.LastEventReceivedAtUtc,
+                LastFailureAtUtc = state.LastFailureAtUtc,
+                LastRecoveredAtUtc = state.LastRecoveredAtUtc,
+                LastError = state.LastError
+            })
+            .ToArray();
+        snapshot.LastStatusUpdatedAtUtc = DateTimeOffset.UtcNow;
+    }, cancellationToken);
+
     private Task WriteAsync(Action<ServiceRuntimeSnapshot> apply, CancellationToken cancellationToken)
     {
         lock (_sync)
@@ -115,5 +133,18 @@ public sealed class ServiceStatusWriter
         public string? LastError { get; set; }
         public string[] Logs { get; set; } = [];
         public int EnabledRuleCount { get; set; }
+        public WatcherStateSnapshot[] WatcherStates { get; set; } = [];
     }
+}
+
+public sealed class WatcherStateSnapshot
+{
+    public string LogName { get; set; } = string.Empty;
+    public bool Subscribed { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset? LastSubscribeAttemptAtUtc { get; set; }
+    public DateTimeOffset? LastEventReceivedAtUtc { get; set; }
+    public DateTimeOffset? LastFailureAtUtc { get; set; }
+    public DateTimeOffset? LastRecoveredAtUtc { get; set; }
+    public string? LastError { get; set; }
 }

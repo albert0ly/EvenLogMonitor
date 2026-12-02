@@ -33,6 +33,7 @@ builder.Services.AddHttpClient("mail-webhook", client =>
     client.Timeout = TimeSpan.FromSeconds(90);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<ServiceStatusWriter>();
+builder.Services.AddSingleton<WatcherStatusTracker>();
 builder.Services.AddSingleton<NotificationDispatcher>();
 builder.Services.AddSingleton<IisWorkerProcessMap>();
 builder.Services.AddHostedService<IisWorkerProcessMap>(sp => sp.GetRequiredService<IisWorkerProcessMap>());

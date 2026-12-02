@@ -15,9 +15,10 @@ public sealed class EventLogMonitorWorker : BackgroundService
     private readonly ILogger<EventLogMonitorWorker> _logger;
     private readonly IisWorkerProcessMap _iisWorkerProcesses;
     private readonly ServiceStatusWriter _serviceStatusWriter;
+    private readonly WatcherStatusTracker _watcherStatusTracker;
     private readonly Channel<EventSnapshot> _events = Channel.CreateUnbounded<EventSnapshot>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
-    private readonly List<EventLogWatcher> _watchers = [];
+    private readonly Dictionary<string, EventLogWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<CompiledRule> _rules = [];
     private readonly Dictionary<string, DateTimeOffset> _lastNotified = new(StringComparer.OrdinalIgnoreCase);
 
@@ -26,12 +27,14 @@ public sealed class EventLogMonitorWorker : BackgroundService
         NotificationDispatcher notifications,
         IisWorkerProcessMap iisWorkerProcesses,
         ServiceStatusWriter serviceStatusWriter,
+        WatcherStatusTracker watcherStatusTracker,
         ILogger<EventLogMonitorWorker> logger)
     {
         _options = options.Value;
         _notifications = notifications;
         _iisWorkerProcesses = iisWorkerProcesses;
         _serviceStatusWriter = serviceStatusWriter;
+        _watcherStatusTracker = watcherStatusTracker;
         _logger = logger;
 
         foreach (var rule in _options.Rules.Where(r => r.Enabled))
@@ -64,22 +67,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
             .ToList();
 
         foreach (var logName in logNames)
-        {
-            try
-            {
-                var query = new EventLogQuery(logName, PathType.LogName, "*");
-                // readExistingEvents=false means only events written after service startup are handled.
-                var watcher = new EventLogWatcher(query, null, readExistingEvents: false);
-                watcher.EventRecordWritten += OnEventRecordWritten;
-                watcher.Enabled = true;
-                _watchers.Add(watcher);
-                _logger.LogInformation("Monitoring Windows Event Log '{LogName}'.", logName);
-            }
-            catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException or ArgumentException)
-            {
-                _logger.LogError(ex, "Could not subscribe to Windows Event Log '{LogName}'.", logName);
-            }
-        }
+            TrySubscribe(logName);
 
         if (_watchers.Count == 0)
             _logger.LogError("No Windows Event Logs could be opened. Check log names and service permissions.");
@@ -97,9 +85,14 @@ public sealed class EventLogMonitorWorker : BackgroundService
 
     private void OnEventRecordWritten(object? sender, EventRecordWrittenEventArgs args)
     {
+        var logName = _watchers.FirstOrDefault(entry => ReferenceEquals(entry.Value, sender)).Key ?? "Unknown";
         if (args.EventException is not null)
         {
-            _logger.LogWarning(args.EventException, "An error occurred while reading a Windows Event Log.");
+            var failures = _watcherStatusTracker.MarkReadFailure(logName, args.EventException.Message);
+            _ = _serviceStatusWriter.UpdateWatcherStatesAsync(_watcherStatusTracker.Snapshot(), CancellationToken.None);
+            _logger.LogWarning(args.EventException, "An error occurred while reading Windows Event Log '{LogName}'.", logName);
+            if (failures >= 1)
+                TryResubscribe(logName);
             return;
         }
 
@@ -125,6 +118,9 @@ public sealed class EventLogMonitorWorker : BackgroundService
             var poolNames = ReadApplicationPoolNames(eventXml, message).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var mappedPool = _iisWorkerProcesses.FindPool(processId);
             if (!string.IsNullOrWhiteSpace(mappedPool)) poolNames.Add(mappedPool);
+
+            _watcherStatusTracker.MarkReadSuccess(logName);
+            _ = _serviceStatusWriter.UpdateWatcherStatesAsync(_watcherStatusTracker.Snapshot(), CancellationToken.None);
 
             var snapshot = new EventSnapshot(
                 Machine: string.IsNullOrWhiteSpace(record.MachineName) ? Environment.MachineName : record.MachineName,
@@ -313,6 +309,40 @@ public sealed class EventLogMonitorWorker : BackgroundService
         return names;
     }
 
+    private void TrySubscribe(string logName)
+    {
+        try
+        {
+            if (_watchers.TryGetValue(logName, out var existing))
+            {
+                existing.Enabled = false;
+                existing.EventRecordWritten -= OnEventRecordWritten;
+                existing.Dispose();
+            }
+
+            var query = new EventLogQuery(logName, PathType.LogName, "*");
+            var watcher = new EventLogWatcher(query, null, readExistingEvents: false);
+            watcher.EventRecordWritten += OnEventRecordWritten;
+            watcher.Enabled = true;
+            _watchers[logName] = watcher;
+            _watcherStatusTracker.MarkSubscribed(logName);
+            _ = _serviceStatusWriter.UpdateWatcherStatesAsync(_watcherStatusTracker.Snapshot(), CancellationToken.None);
+            _logger.LogInformation("Monitoring Windows Event Log '{LogName}'.", logName);
+        }
+        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException or ArgumentException)
+        {
+            _watcherStatusTracker.MarkSubscribeFailed(logName, ex.Message);
+            _ = _serviceStatusWriter.UpdateWatcherStatesAsync(_watcherStatusTracker.Snapshot(), CancellationToken.None);
+            _logger.LogError(ex, "Could not subscribe to Windows Event Log '{LogName}'.", logName);
+        }
+    }
+
+    private void TryResubscribe(string logName)
+    {
+        _logger.LogWarning("Attempting to recreate Windows Event Log watcher for '{LogName}'.", logName);
+        TrySubscribe(logName);
+    }
+
     private static string GetLevelName(byte? level) => level switch
     {
         1 => "Critical",
@@ -326,7 +356,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await _serviceStatusWriter.MarkStoppedAsync(cancellationToken);
-        foreach (var watcher in _watchers)
+        foreach (var watcher in _watchers.Values)
         {
             try
             {
