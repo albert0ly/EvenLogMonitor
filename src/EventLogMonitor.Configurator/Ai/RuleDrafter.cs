@@ -115,6 +115,7 @@ public sealed class RuleDrafter
             if (!email && !sms) email = true;
 
             var scenario = Enum.TryParse<Scenario>(draft.Scenario, true, out var s) ? s : Scenario.Custom;
+            var ruleKind = Enum.TryParse<RuleKind>(draft.Kind, true, out var parsedKind) ? parsedKind : RuleKind.Include;
             var baseName = string.IsNullOrWhiteSpace(draft.Name) ? scenario.ToString() : draft.Name.Trim();
 
             if (scenario == Scenario.Custom)
@@ -129,7 +130,7 @@ public sealed class RuleDrafter
                 if (ids.Count == 0 && providers.Count == 0 && levels.Count == 0 && string.IsNullOrWhiteSpace(draft.MessageContains))
                     return new DraftOutcome([], "That would match every event in the log. Please name an event ID, a source, a severity or a phrase.", warnings);
 
-                rules.Add(Build(UniqueName(baseName, used), log, providers, ids, levels, draft.MessageContains, pools, cooldown, email, sms));
+                rules.Add(Build(ruleKind, UniqueName(baseName, used), log, providers, ids, levels, draft.MessageContains, pools, cooldown, email, sms));
                 warnings.Add($"'{baseName}' is a custom rule: its log, source and event IDs came from the model. Verify with Load recent events / Preview matches.");
                 continue;
             }
@@ -144,7 +145,7 @@ public sealed class RuleDrafter
                     if (message.Length == 0) message = draft.MessageContains.Trim();
                     else warnings.Add($"'{baseName}': the phrase '{draft.MessageContains}' was ignored because this scenario already filters on '{message}'.");
                 }
-                rules.Add(Build(UniqueName(name, used), entry.LogName, entry.Providers.ToList(), entry.EventIds.ToList(),
+                rules.Add(Build(ruleKind, UniqueName(name, used), entry.LogName, entry.Providers.ToList(), entry.EventIds.ToList(),
                     levels.Count > 0 ? levels : entry.DefaultLevels.ToList(), message, pools, cooldown, email, sms));
             }
         }
@@ -164,9 +165,10 @@ public sealed class RuleDrafter
          text.Contains(".net 9", StringComparison.OrdinalIgnoreCase) ||
          text.Contains(".net 10", StringComparison.OrdinalIgnoreCase));
 
-    private static EventRule Build(string name, string log, List<string> providers, List<int> ids, List<string> levels,
+    private static EventRule Build(RuleKind kind, string name, string log, List<string> providers, List<int> ids, List<string> levels,
         string message, List<string> pools, int cooldown, bool email, bool sms) => new()
     {
+        Kind = kind,
         Name = name, Enabled = true, LogName = log, Providers = providers, EventIds = ids, Levels = levels,
         MessageContains = message?.Trim() ?? "", ApplicationPools = pools, CooldownSeconds = cooldown,
         NotifyEmail = email, NotifySms = sms

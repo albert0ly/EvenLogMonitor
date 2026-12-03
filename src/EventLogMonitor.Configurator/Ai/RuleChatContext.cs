@@ -16,7 +16,7 @@ public sealed record RuleChatContext(IReadOnlyList<EventRule> Rules, int Selecte
 
     public static EventRule Copy(EventRule rule) => new()
     {
-        Name = rule.Name, Enabled = rule.Enabled, LogName = rule.LogName,
+        Kind = rule.Kind, Name = rule.Name, Enabled = rule.Enabled, LogName = rule.LogName,
         EventIds = [.. rule.EventIds], Providers = [.. rule.Providers], Levels = [.. rule.Levels],
         MessageContains = rule.MessageContains, MessageRegex = rule.MessageRegex,
         ApplicationPools = [.. rule.ApplicationPools], CooldownSeconds = rule.CooldownSeconds,

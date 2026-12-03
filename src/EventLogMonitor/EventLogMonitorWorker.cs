@@ -19,7 +19,8 @@ public sealed class EventLogMonitorWorker : BackgroundService
     private readonly Channel<EventSnapshot> _events = Channel.CreateUnbounded<EventSnapshot>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly Dictionary<string, EventLogWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<CompiledRule> _rules = [];
+    private readonly List<CompiledRule> _includeRules = [];
+    private readonly List<CompiledRule> _excludeRules = [];
     private readonly Dictionary<string, DateTimeOffset> _lastNotified = new(StringComparer.OrdinalIgnoreCase);
 
     public EventLogMonitorWorker(
@@ -38,19 +39,12 @@ public sealed class EventLogMonitorWorker : BackgroundService
         _logger = logger;
 
         foreach (var rule in _options.Rules.Where(r => r.Enabled))
+            TryAddCompiledRule(rule, _includeRules);
+
+        foreach (var rule in _options.ExclusionRules.Where(r => r.Enabled))
         {
-            try
-            {
-                Regex? regex = string.IsNullOrWhiteSpace(rule.MessageRegex)
-                    ? null
-                    : new Regex(rule.MessageRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                        TimeSpan.FromSeconds(1));
-                _rules.Add(new CompiledRule(rule, regex));
-            }
-            catch (ArgumentException ex)
-            {
-                _logger.LogError(ex, "Rule '{RuleName}' has an invalid MessageRegex and will be ignored.", rule.Name);
-            }
+            rule.Kind = RuleKind.Exclude;
+            TryAddCompiledRule(rule, _excludeRules);
         }
     }
 
@@ -58,8 +52,8 @@ public sealed class EventLogMonitorWorker : BackgroundService
     {
         await _serviceStatusWriter.MarkStartedAsync(stoppingToken);
 
-        if (_rules.Count == 0)
-            _logger.LogWarning("No enabled rules are configured. Add rules in appsettings.json.");
+        if (_includeRules.Count == 0)
+            _logger.LogWarning("No enabled include rules are configured. Add rules in appsettings.json.");
 
         var logNames = _options.Logs
             .Where(name => !string.IsNullOrWhiteSpace(name))
@@ -148,7 +142,7 @@ public sealed class EventLogMonitorWorker : BackgroundService
 
     private async Task ProcessEventAsync(EventSnapshot item, CancellationToken cancellationToken)
     {
-        foreach (var compiled in _rules)
+        foreach (var compiled in _includeRules)
         {
             bool matched;
             try
@@ -164,6 +158,15 @@ public sealed class EventLogMonitorWorker : BackgroundService
 
             if (!matched)
                 continue;
+
+            var exclusion = FindMatchingExclusion(item);
+            if (exclusion is not null)
+            {
+                _logger.LogDebug(
+                    "Include rule '{RuleName}' was suppressed by exclusion rule '{ExclusionRuleName}' for Event ID {EventId}.",
+                    compiled.Rule.Name, exclusion.Rule.Name, item.EventId);
+                continue;
+            }
 
             var rule = compiled.Rule;
             var now = DateTimeOffset.UtcNow;
@@ -184,6 +187,41 @@ public sealed class EventLogMonitorWorker : BackgroundService
             if (sent && rule.CooldownSeconds > 0)
                 _lastNotified[rule.Name] = now;
         }
+    }
+
+    private void TryAddCompiledRule(EventRule rule, List<CompiledRule> target)
+    {
+        try
+        {
+            Regex? regex = string.IsNullOrWhiteSpace(rule.MessageRegex)
+                ? null
+                : new Regex(rule.MessageRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(1));
+            target.Add(new CompiledRule(rule, regex));
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogError(ex, "Rule '{RuleName}' has an invalid MessageRegex and will be ignored.", rule.Name);
+        }
+    }
+
+    private CompiledRule? FindMatchingExclusion(EventSnapshot item)
+    {
+        foreach (var compiled in _excludeRules)
+        {
+            try
+            {
+                if (Matches(compiled, item))
+                    return compiled;
+            }
+            catch (RegexMatchTimeoutException ex)
+            {
+                _logger.LogWarning(ex, "MessageRegex timed out for exclusion rule '{RuleName}' on Event ID {EventId}; exclusion ignored for this event.",
+                    compiled.Rule.Name, item.EventId);
+            }
+        }
+
+        return null;
     }
 
     private static bool Matches(CompiledRule compiled, EventSnapshot item)

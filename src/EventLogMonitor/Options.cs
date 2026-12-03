@@ -5,10 +5,12 @@ public sealed class EventLogMonitorOptions
     // Standard Windows logs are included. Add custom channel names here as needed.
     public List<string> Logs { get; set; } = ["Application", "System", "Security"];
     public List<EventRule> Rules { get; set; } = [];
+    public List<EventRule> ExclusionRules { get; set; } = [];
 }
 
 public sealed class EventRule
 {
+    public RuleKind Kind { get; set; } = RuleKind.Include;
     public string Name { get; set; } = "Unnamed rule";
     public bool Enabled { get; set; } = true;
 
@@ -34,6 +36,12 @@ public sealed class EventRule
 
     public bool NotifyEmail { get; set; } = true;
     public bool NotifySms { get; set; } = true;
+}
+
+public enum RuleKind
+{
+    Include = 0,
+    Exclude = 1
 }
 
 public sealed class EmailNotificationOptions

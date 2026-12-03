@@ -12,7 +12,7 @@ public sealed class RuleChatService
     private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
     private static readonly HashSet<string> EditableFields = new(StringComparer.OrdinalIgnoreCase)
     {
-        "name", "enabled", "logName", "eventIds", "providers", "levels", "messageContains", "messageRegex",
+        "kind", "name", "enabled", "logName", "eventIds", "providers", "levels", "messageContains", "messageRegex",
         "applicationPools", "cooldownSeconds", "notifyEmail", "notifySms"
     };
     private readonly AiSettings _settings;
@@ -164,6 +164,7 @@ public sealed class RuleChatService
             {
                 switch (field.ToLowerInvariant())
                 {
+                    case "kind": updated.Kind = Enum.Parse<RuleKind>(value.GetValue<string>(), ignoreCase: true); break;
                     case "name": updated.Name = value.GetValue<string>(); break;
                     case "enabled": updated.Enabled = value.GetValue<bool>(); break;
                     case "logname": updated.LogName = value.GetValue<string>(); break;
@@ -190,6 +191,7 @@ public sealed class RuleChatService
             !string.Equals(updated.LogName, original.LogName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"The event log '{updated.LogName}' is not available.");
         if (updated.EventIds is null || updated.Providers is null || updated.Levels is null || updated.ApplicationPools is null ||
+            !Enum.IsDefined(updated.Kind) ||
             updated.EventIds.Any(id => id <= 0) || updated.CooldownSeconds is < 0 or > 86400 ||
             updated.Levels.Any(l => string.IsNullOrWhiteSpace(l) || !new[] { "Critical", "Error", "Warning", "Information", "Verbose" }.Contains(l, StringComparer.OrdinalIgnoreCase)) ||
             updated.Providers.Any(string.IsNullOrWhiteSpace) || updated.ApplicationPools.Any(string.IsNullOrWhiteSpace))
@@ -210,12 +212,12 @@ public sealed class RuleChatService
       "answer":{"type":"string"},
       "clarification":{"type":"string"},
       "rules":{"type":"array","items":{"type":"object","properties":{
-        "name":{"type":"string"},"scenario":{"type":"string"},"levels":{"type":"array","items":{"type":"string"}},
+        "name":{"type":"string"},"scenario":{"type":"string"},"kind":{"type":"string"},"levels":{"type":"array","items":{"type":"string"}},
         "applicationPools":{"type":"array","items":{"type":"string"}},"messageContains":{"type":"string"},
         "notifyEmail":{"type":"boolean"},"notifySms":{"type":"boolean"},"cooldownSeconds":{"type":"integer"},
         "logName":{"type":"string"},"providers":{"type":"array","items":{"type":"string"}},
         "eventIds":{"type":"array","items":{"type":"integer"}}},
-        "required":["name","scenario","levels","applicationPools","messageContains","notifyEmail","notifySms","cooldownSeconds","logName","providers","eventIds"]}},
+        "required":["name","scenario","kind","levels","applicationPools","messageContains","notifyEmail","notifySms","cooldownSeconds","logName","providers","eventIds"]}},
       "edit":{"type":"object","properties":{"ruleIndex":{"type":"integer"},"description":{"type":"string"},
         "changes":{"type":"object","additionalProperties":true}},"required":["ruleIndex","description","changes"]}
     },"required":["answer","clarification","rules"]}

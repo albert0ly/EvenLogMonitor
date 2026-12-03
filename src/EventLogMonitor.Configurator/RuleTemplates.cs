@@ -8,16 +8,19 @@ internal static class RuleTemplates
     [
         new()
         {
+            Kind = RuleKind.Include,
             Name = "Generic application crashes (optional)", Enabled = false, LogName = "Application",
             EventIds = [1000, 1001], CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = "Unexpected service termination", LogName = "System",
             EventIds = [7031, 7034], Providers = ["Service Control Manager"], CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = "Failed Windows logon", Enabled = false, LogName = "Security",
             EventIds = [4625], Providers = ["Microsoft-Windows-Security-Auditing"], CooldownSeconds = 300
         },
@@ -28,26 +31,31 @@ internal static class RuleTemplates
     [
         new()
         {
+            Kind = RuleKind.Include,
             Name = "IIS – WAS application pool failures", LogName = "System",
             EventIds = [5002, 5011, 5059], Levels = ["Error", "Warning"], CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = "ASP.NET application errors", LogName = "Application",
             EventIds = [1309], Levels = ["Error", "Warning"], CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = ".NET Runtime unhandled exceptions", LogName = "Application",
             EventIds = [1026], Providers = [".NET Runtime"], Levels = ["Error"], CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = "IIS worker process crashes (w3wp.exe)", LogName = "Application",
             EventIds = [1000, 1001], MessageContains = "w3wp.exe", CooldownSeconds = 60
         },
         new()
         {
+            Kind = RuleKind.Include,
             Name = "ASP.NET Core Module errors", LogName = "Application",
             Providers = ["IIS AspNetCore Module", "IIS AspNetCore Module V2", "IIS Express AspNetCore Module"],
             Levels = ["Error", "Warning"], CooldownSeconds = 60
@@ -55,7 +63,7 @@ internal static class RuleTemplates
     ];
 
     public static bool Matches(EventRule rule, EventRule template) =>
-        rule.Name == template.Name && rule.Enabled == template.Enabled && rule.LogName == template.LogName &&
+        rule.Kind == template.Kind && rule.Name == template.Name && rule.Enabled == template.Enabled && rule.LogName == template.LogName &&
         rule.EventIds.ToHashSet().SetEquals(template.EventIds) &&
         rule.Providers.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(template.Providers) &&
         rule.Levels.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(template.Levels) &&

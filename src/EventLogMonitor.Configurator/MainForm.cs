@@ -28,6 +28,7 @@ public sealed class MainForm : Form
         ScrollBars = ScrollBars.Vertical
     };
     private readonly TextBox _ruleName = new() { Dock = DockStyle.Fill };
+    private readonly ComboBox _ruleKind = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckBox _enabled = new() { Text = "Enabled", Checked = true, AutoSize = true };
     private readonly ComboBox _logName = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly CheckedListBox _providers = CreateCheckedList();
@@ -97,7 +98,10 @@ public sealed class MainForm : Form
         _createTestEvent.Click += (_, _) => CreateTestEvent();
         _draftButton.Click += (_, _) => DraftWithAi();
         _aiSettingsButton.Click += (_, _) => OpenAiSettings();
+        _ruleKind.Items.AddRange(["Include (catch)", "Exclude (ignore)"]);
+        _ruleKind.SelectedIndex = 0;
         _ruleName.TextChanged += (_, _) => UpdateSaveRuleState();
+        _ruleKind.SelectedIndexChanged += (_, _) => UpdateSaveRuleState();
         _enabled.CheckedChanged += (_, _) => UpdateSaveRuleState();
         _logName.SelectedIndexChanged += (_, _) => UpdateSaveRuleState();
         _extraIds.TextChanged += (_, _) => UpdateSaveRuleState();
@@ -166,6 +170,7 @@ public sealed class MainForm : Form
         _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "#", Width = 38, SortMode = DataGridViewColumnSortMode.NotSortable });
         _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "", Width = 25, SortMode = DataGridViewColumnSortMode.NotSortable });
         _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Rule", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, MinimumWidth = 40, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Type", Width = 72, SortMode = DataGridViewColumnSortMode.NotSortable });
         _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Log", Width = 100, SortMode = DataGridViewColumnSortMode.NotSortable });
         _rulesList.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "On", Width = 40, SortMode = DataGridViewColumnSortMode.NotSortable });
         left.Controls.Add(_rulesList, 0, 1);
@@ -186,27 +191,32 @@ public sealed class MainForm : Form
 
         var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(8, 4, 0, 0) };
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+        right.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 57));
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         right.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 43));
         split.Panel2.Controls.Add(right);
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2 };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3 };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 95));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 75));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 34));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 33));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 33));
         header.Controls.Add(FieldLabel("Rule name:"), 0, 0);
         header.Controls.Add(_ruleName, 1, 0);
         header.Controls.Add(_enabled, 2, 0);
         header.SetColumnSpan(_enabled, 2);
-        header.Controls.Add(FieldLabel("Event log:"), 0, 1);
-        header.Controls.Add(_logName, 1, 1);
-        header.Controls.Add(_loadEvents, 2, 1);
+        header.Controls.Add(FieldLabel("Rule type:"), 0, 1);
+        header.Controls.Add(_ruleKind, 1, 1);
+        header.Controls.Add(new Label { Text = "Exclude overrides include", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.DimGray, AutoSize = true }, 2, 1);
+        header.SetColumnSpan(header.GetControlFromPosition(2, 1)!, 2);
+        header.Controls.Add(FieldLabel("Event log:"), 0, 2);
+        header.Controls.Add(_logName, 1, 2);
+        header.Controls.Add(_loadEvents, 2, 2);
         header.SetColumnSpan(_loadEvents, 2);
         var aiPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
         _draftButton.Dock = DockStyle.None;
@@ -377,7 +387,22 @@ public sealed class MainForm : Form
             var section = root["EventLogMonitor"]?.Deserialize<EventLogMonitorOptions>(JsonOptions)
                 ?? new EventLogMonitorOptions();
             _rules.Clear();
-            _rules.AddRange(section.Rules ?? []);
+            if (section.Rules is not null)
+            {
+                foreach (var rule in section.Rules)
+                {
+                    rule.Kind = RuleKind.Include;
+                    _rules.Add(rule);
+                }
+            }
+            if (section.ExclusionRules is not null)
+            {
+                foreach (var rule in section.ExclusionRules)
+                {
+                    rule.Kind = RuleKind.Exclude;
+                    _rules.Add(rule);
+                }
+            }
             _configPath.Text = path;
             _loadedConfigPath = Path.GetFullPath(path);
             RefreshRuleList(_rules.Count > 0 ? 0 : -1);
@@ -405,9 +430,10 @@ public sealed class MainForm : Form
                 var rule = _rules[i];
                 var index = _rulesList.Rows.Add((i + 1).ToString(),
                     _defaultRules.Any(template => RuleTemplates.Matches(rule, template)) ? "*" : "",
-                    rule.Name, rule.LogName, rule.Enabled ? "Yes" : "No");
+                    rule.Name, rule.Kind == RuleKind.Exclude ? "Exclude" : "Include", rule.LogName, rule.Enabled ? "Yes" : "No");
                 _rulesList.Rows[index].Cells[2].ToolTipText = rule.Name;
-                _rulesList.Rows[index].Cells[3].ToolTipText = rule.LogName;
+                _rulesList.Rows[index].Cells[3].ToolTipText = rule.Kind == RuleKind.Exclude ? "Exclude" : "Include";
+                _rulesList.Rows[index].Cells[4].ToolTipText = rule.LogName;
             }
             _rulesList.ClearSelection();
             if (selectedIndex >= 0 && selectedIndex < _rulesList.Rows.Count)
@@ -434,6 +460,7 @@ public sealed class MainForm : Form
         try
         {
             _ruleName.Text = rule.Name;
+            _ruleKind.SelectedIndex = rule.Kind == RuleKind.Exclude ? 1 : 0;
             _enabled.Checked = rule.Enabled;
             SelectLog(rule.LogName);
             SetCheckedValues(_providers, rule.Providers);
@@ -477,7 +504,7 @@ public sealed class MainForm : Form
     }
 
     private static bool EditorMatchesRule(EventRule editor, EventRule rule) =>
-        editor.Name == rule.Name && editor.Enabled == rule.Enabled && editor.LogName == rule.LogName &&
+        editor.Kind == rule.Kind && editor.Name == rule.Name && editor.Enabled == rule.Enabled && editor.LogName == rule.LogName &&
         editor.EventIds.SequenceEqual(rule.EventIds.Order()) &&
         editor.Providers.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(rule.Providers) &&
         editor.Levels.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(rule.Levels) &&
@@ -493,6 +520,7 @@ public sealed class MainForm : Form
         try
         {
             _ruleName.Text = "New rule";
+            _ruleKind.SelectedIndex = 0;
             _enabled.Checked = true;
             SelectLog("Application");
             ClearChecks(_providers, _eventIds, _levels, _appPools);
@@ -655,6 +683,7 @@ public sealed class MainForm : Form
 
         return new EventRule
         {
+            Kind = _ruleKind.SelectedIndex == 1 ? RuleKind.Exclude : RuleKind.Include,
             Name = name,
             Enabled = _enabled.Checked,
             LogName = _logName.SelectedItem.ToString()!,
@@ -713,7 +742,10 @@ public sealed class MainForm : Form
 
             monitor["Logs"] = new JsonArray(logs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
-            monitor["Rules"] = JsonSerializer.SerializeToNode(_rules, JsonOptions);
+            var includeRules = _rules.Where(rule => rule.Kind != RuleKind.Exclude).ToList();
+            var exclusionRules = _rules.Where(rule => rule.Kind == RuleKind.Exclude).ToList();
+            monitor["Rules"] = JsonSerializer.SerializeToNode(includeRules, JsonOptions);
+            monitor["ExclusionRules"] = JsonSerializer.SerializeToNode(exclusionRules, JsonOptions);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, root.ToJsonString(JsonOptions));
             _logger.LogInformation("Saved configuration to {ConfigPath} with {RuleCount} rule(s).", path, _rules.Count);
@@ -902,12 +934,19 @@ public sealed class MainForm : Form
             _preview.Items.Clear();
             var matches = _sampleEvents.Where(x => MatchesPreview(rule, x)).Take(100).ToList();
             foreach (var item in matches) AddPreviewRow(item);
-            SetStatus($"{matches.Count} matching event(s) shown from {_sampleEvents.Count} recently loaded event(s). This is a preview, not a live test.");
+            SetStatus($"{matches.Count} matching event(s) shown from {_sampleEvents.Count} recently loaded event(s). Exclude rules suppress include matches in this preview too.");
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Cannot preview", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
-    private static bool MatchesPreview(EventRule rule, SampleEvent item)
+    private bool MatchesPreview(EventRule rule, SampleEvent item)
+    {
+        if (!RuleMatchesPreview(rule, item)) return false;
+        if (rule.Kind == RuleKind.Exclude) return true;
+        return !_rules.Any(other => other.Kind == RuleKind.Exclude && other.Enabled && RuleMatchesPreview(other, item));
+    }
+
+    private static bool RuleMatchesPreview(EventRule rule, SampleEvent item)
     {
         if (!string.IsNullOrWhiteSpace(rule.LogName) && rule.LogName != "*" &&
             !string.Equals(rule.LogName, item.LogName, StringComparison.OrdinalIgnoreCase)) return false;

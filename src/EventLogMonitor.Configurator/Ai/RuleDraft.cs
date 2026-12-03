@@ -13,6 +13,7 @@ public sealed class RuleDraft
 {
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("scenario")] public string Scenario { get; set; } = "Custom";
+    [JsonPropertyName("kind")] public string Kind { get; set; } = "Include";
     [JsonPropertyName("levels")] public List<string> Levels { get; set; } = [];
     [JsonPropertyName("applicationPools")] public List<string> ApplicationPools { get; set; } = [];
     [JsonPropertyName("messageContains")] public string MessageContains { get; set; } = "";
