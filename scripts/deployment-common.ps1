@@ -25,6 +25,15 @@ function Write-JsonFile([string]$path, $value) {
     [System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))
 }
 
+function Resolve-IdentityReference([string]$identity) {
+    if ([string]::IsNullOrWhiteSpace($identity)) { return $null }
+    try {
+        return ([System.Security.Principal.NTAccount]::new($identity)).Translate([System.Security.Principal.SecurityIdentifier])
+    } catch [System.Security.Principal.IdentityNotMappedException] {
+        return $null
+    }
+}
+
 function Protect-ConfigFile([string]$path, [string]$additionalIdentity = '') {
     $acl = [System.Security.AccessControl.FileSecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
@@ -38,18 +47,24 @@ function Protect-ConfigFile([string]$path, [string]$additionalIdentity = '') {
             $identity, 'FullControl', 'Allow'))
     }
     if ($additionalIdentity) {
-        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
-            $additionalIdentity, 'Read', 'Allow'))
+        $resolvedIdentity = Resolve-IdentityReference $additionalIdentity
+        if ($null -ne $resolvedIdentity) {
+            $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                $resolvedIdentity, 'Read', 'Allow'))
+        }
     }
     Set-Acl -LiteralPath $path -AclObject $acl
 }
 
 function Grant-DirectoryRead([string]$path, [string]$identity) {
+    $resolvedIdentity = Resolve-IdentityReference $identity
+    if ($null -eq $resolvedIdentity) { return $false }
     $acl = Get-Acl -LiteralPath $path
     $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-        $identity, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+        $resolvedIdentity, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
     $acl.AddAccessRule($rule)
     Set-Acl -LiteralPath $path -AclObject $acl
+    return $true
 }
 
 function Get-ReceiverBindingEndpoint($binding, [string]$certificateHost = '') {

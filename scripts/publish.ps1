@@ -65,6 +65,7 @@ foreach ($file in @('install.ps1', 'uninstall.ps1', 'open-configurator.ps1', 'de
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package-setup.ps1') -Destination (Join-Path $output 'setup.ps1')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package-setup.cmd') -Destination (Join-Path $output 'setup.cmd')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package-uninstall.ps1') -Destination (Join-Path $output 'uninstall.ps1')
 Copy-Item -LiteralPath (Join-Path $root 'setup_config.sample.json') -Destination $output
 Copy-Item -LiteralPath $setupPath -Destination (Join-Path $output 'setup_config.json')
 Protect-ConfigFile (Join-Path $output 'setup_config.json')

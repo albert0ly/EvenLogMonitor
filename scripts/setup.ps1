@@ -515,7 +515,10 @@ try {
 
     Write-Step 'Configuring IIS'
     $rollbackState.AppPoolCreated = Ensure-ApplicationPool $poolName
-    Grant-DirectoryRead $receiverPath "IIS AppPool\$poolName"
+    $grantedDirectoryRead = Grant-DirectoryRead $receiverPath "IIS AppPool\$poolName"
+    if (-not $grantedDirectoryRead) {
+        Write-Host "Application pool identity 'IIS AppPool\$poolName' is not available yet. Directory read access will be inherited after IIS creates the identity on first start."
+    }
     if ($choice -eq '1') {
         $rollbackState.WebsiteCreated = Ensure-Website $siteName $receiverPath $poolName $port
         $iisDetail = "Dedicated IIS site '$siteName' configured."
