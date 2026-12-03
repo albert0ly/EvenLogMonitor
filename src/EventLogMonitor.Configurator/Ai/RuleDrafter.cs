@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace EventLogMonitor.Configurator.Ai;
@@ -10,7 +11,7 @@ public sealed record DraftOutcome(IReadOnlyList<EventRule> Rules, string? Clarif
 /// levels are normalised, and custom rules must name a real log and be specific.</summary>
 public sealed class RuleDrafter
 {
-    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
     private readonly AiSettings _settings;
 
     public RuleDrafter(AiSettings settings) => _settings = settings;

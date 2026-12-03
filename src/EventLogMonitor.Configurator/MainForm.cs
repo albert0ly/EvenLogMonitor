@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using System.Text.Json.Serialization;
 using EventLogMonitor;
 using EventLogMonitor.Configurator.Ai;
 using Microsoft.Extensions.Logging;
@@ -77,7 +78,7 @@ public sealed class MainForm : Form
     private bool _configurationDirty;
     private bool _refreshingRules;
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
 
     public MainForm(string? configPath, ILogger<MainForm> logger)
     {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace EventLogMonitor.Configurator.Ai;
 
@@ -8,8 +9,8 @@ public sealed record RuleEditProposal(int RuleIndex, string Description, EventRu
 
 public sealed class RuleChatService
 {
-    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
-    private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
     private static readonly HashSet<string> EditableFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "kind", "name", "enabled", "logName", "eventIds", "providers", "levels", "messageContains", "messageRegex",
