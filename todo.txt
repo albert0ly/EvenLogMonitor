@@ -1,0 +1,6 @@
+- Reintroduce IIS IP restriction without editing receiver web.config.
+- Apply restrictions through IIS configuration APIs/appcmd at the site or application level.
+- Detect when IIS IP and Domain Restrictions is unavailable and guide installation.
+- Validate the restriction approach on locked-section IIS environments.
+- Add setup validation that confirms requests are limited to local addresses.
+- Consider rollback for IIS-level IP restriction changes if setup fails.
