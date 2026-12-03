@@ -109,12 +109,27 @@ function Set-ReceiverLoopbackRestriction([string]$path, [string[]]$allowedAddres
     $document = [System.Xml.XmlDocument]::new()
     $document.PreserveWhitespace = $true
     $document.Load($path)
-    $server = $document.SelectSingleNode('/configuration/location[@path="."]/system.webServer')
+    $root = $document.SelectSingleNode('/configuration')
+    if ($null -eq $root) { throw "Cannot find configuration root in '$path'." }
+    $location = $document.SelectSingleNode('/configuration/location[@path="."]')
+    if ($null -eq $location) { throw "Cannot find receiver IIS location in '$path'." }
+    $server = $location.SelectSingleNode('system.webServer')
     if ($null -eq $server) { throw "Cannot find receiver IIS configuration in '$path'." }
-    $security = $server.SelectSingleNode('security')
+
+    $existingLocationSecurity = $server.SelectSingleNode('security')
+    if ($null -ne $existingLocationSecurity) {
+        [void]$server.RemoveChild($existingLocationSecurity)
+    }
+
+    $globalServer = $root.SelectSingleNode('system.webServer')
+    if ($null -eq $globalServer) {
+        $globalServer = $document.CreateElement('system.webServer')
+        [void]$root.AppendChild($globalServer)
+    }
+    $security = $globalServer.SelectSingleNode('security')
     if ($null -eq $security) {
         $security = $document.CreateElement('security')
-        [void]$server.AppendChild($security)
+        [void]$globalServer.AppendChild($security)
     }
     $existing = $security.SelectSingleNode('ipSecurity')
     if ($null -ne $existing) {
@@ -126,9 +141,12 @@ function Set-ReceiverLoopbackRestriction([string]$path, [string[]]$allowedAddres
                 if ($_.Name -ne 'add' -or $_.GetAttribute('allowed') -ne 'true') { throw 'Unexpected IIS restriction entry.' }
                 $_.GetAttribute('ipAddress')
             } | Sort-Object -Unique)
-            if ((Compare-Object $allowedAddresses $existingAddresses).Count -eq 0) { return }
+            if ((Compare-Object $allowedAddresses $existingAddresses).Count -eq 0) {
+                $document.Save($path)
+                return
+            }
         }
-        throw "Receiver IIS configuration already contains different IP restrictions: $path"
+        [void]$security.RemoveChild($existing)
     }
     $ipSecurity = $document.CreateElement('ipSecurity')
     $ipSecurity.SetAttribute('allowUnlisted', 'false')
